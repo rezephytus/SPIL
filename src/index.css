@@ -1,0 +1,127 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --spil-accent: #35b2ef;
+  --spil-accent-fg: #0f172a;
+  --spil-accent-soft: rgba(53, 178, 239, 0.16);
+  --spil-accent-glow: rgba(53, 178, 239, 0.22);
+  --spil-accent-text: #0284c7;
+  --spil-blur: 8px;
+  --spil-glass-bg: rgba(15, 23, 42, 0.16);
+  --spil-glass-bar-bg: rgba(15, 23, 42, 0.2);
+  --spil-glass-modal-bg: rgba(15, 23, 42, 0.3);
+  --spil-glass-tile-bg: rgba(15, 23, 42, 0.13);
+  --font-display: 'Outfit', system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.dark {
+  --spil-accent-text: #35b2ef;
+  --spil-glass-bg: rgba(2, 6, 23, 0.58);
+  --spil-glass-bar-bg: rgba(2, 6, 23, 0.65);
+  --spil-glass-modal-bg: rgba(2, 6, 23, 0.8);
+  --spil-glass-tile-bg: rgba(15, 23, 42, 0.68);
+}
+
+@layer base {
+  html,
+  body,
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+    background: transparent;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    color-scheme: light dark;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    overflow-x: clip;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Glass Transparent Surfaces driven by customizable CSS variables (default 5px blur) */
+.glass-panel {
+  backdrop-filter: blur(var(--spil-blur, 8px));
+  -webkit-backdrop-filter: blur(var(--spil-blur, 8px));
+  background-color: var(--spil-glass-bar-bg);
+}
+
+.glass-surface {
+  backdrop-filter: blur(var(--spil-blur, 8px));
+  -webkit-backdrop-filter: blur(var(--spil-blur, 8px));
+  background-color: var(--spil-glass-bg);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.dark .glass-surface {
+  border: 1px solid rgba(248, 250, 252, 0.1);
+}
+
+.glass-tile {
+  backdrop-filter: blur(var(--spil-blur, 8px));
+  -webkit-backdrop-filter: blur(var(--spil-blur, 8px));
+  background-color: var(--spil-glass-tile-bg);
+}
+
+.glass-bottom-nav {
+  backdrop-filter: blur(var(--spil-blur, 8px));
+  -webkit-backdrop-filter: blur(var(--spil-blur, 8px));
+  background-color: var(--spil-glass-bg);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.dark .glass-bottom-nav {
+  border: 1px solid rgba(248, 250, 252, 0.1);
+}
+
+.glass-header {
+  backdrop-filter: blur(var(--spil-blur, 8px));
+  -webkit-backdrop-filter: blur(var(--spil-blur, 8px));
+  background-color: var(--spil-glass-bar-bg);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.dark .glass-header {
+  border-bottom: 1px solid rgba(248, 250, 252, 0.09);
+}
+
+.glass-modal {
+  backdrop-filter: blur(var(--spil-blur, 8px));
+  -webkit-backdrop-filter: blur(var(--spil-blur, 8px));
+  background-color: var(--spil-glass-modal-bg);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+}
+
+.dark .glass-modal {
+  border: 1px solid rgba(248, 250, 252, 0.14);
+}

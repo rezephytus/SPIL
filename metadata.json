@@ -1,0 +1,6 @@
+{
+  "name": "SPIL — System Pencatatan Income Lapangan",
+  "description": "Aplikasi pencatatan pemakaian dan pendapatan lapangan dengan tampilan glass transparan blur 5px, tema sistem, ikon Ionicons, dan aksen #35B2EF.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
