@@ -4,29 +4,56 @@ import {
   IoAddOutline,
   IoAppsOutline,
   IoCalendarOutline,
+  IoDownloadOutline,
   IoHomeOutline,
   IoWalletOutline,
 } from 'react-icons/io5';
-import { BookingPrefill, EntryModal } from './components/EntryModal';
+import { FullSpilBackupPayload } from './components/BackupRestoreView';
+import { PeriodMode } from './components/CashflowChart';
+import {
+  BookingPrefill,
+  EntryModal,
+  RescheduleBookingPayload,
+} from './components/EntryModal';
+import { ExportReportModal } from './components/ExportReportModal';
+import { LoginView } from './components/LoginView';
+import { LogoutConfirmModal } from './components/LogoutConfirmModal';
 import { MoreSubTab, MoreView } from './components/MoreView';
 import { OverviewView } from './components/OverviewView';
 import { ScheduleView } from './components/ScheduleView';
 import {
+  CustomerContact,
   NavTab,
+  ReportTemplateSettings,
   ScheduleBooking,
+  ScheduleSlotContext,
   SpilEntry,
+  StaffMember,
   ThemeSettings,
+  UserProfile,
   VenueSettings,
 } from './types/spil';
+import { formatTanggalPendek } from './utils/format';
 import {
+  buildSampleBookings,
   buildSampleEntries,
   loadBookings,
+  loadCustomerContacts,
   loadEntries,
+  loadReportTemplate,
+  loadSessionLoggedOut,
+  loadStaffMembers,
   loadThemeSettings,
+  loadUserProfile,
   loadVenueSettings,
   saveBookings,
+  saveCustomerContacts,
   saveEntries,
+  saveReportTemplate,
+  saveSessionLoggedOut,
+  saveStaffMembers,
   saveThemeSettings,
+  saveUserProfile,
   saveVenueSettings,
 } from './utils/storage';
 import { applyThemeVariables } from './utils/theme';
@@ -44,8 +71,26 @@ const NAV_ITEMS: {
 interface AppHistoryState {
   spilNav: true;
   tab: NavTab;
-  moreSubTab: MoreSubTab;
+  moreSubTab: MoreSubTab | null;
   modalOpen: boolean;
+}
+
+const VALID_MORE_SUBTABS: MoreSubTab[] = [
+  'invoice',
+  'customers',
+  'profile',
+  'backup',
+  'template',
+  'staff',
+  'venue',
+  'themes',
+];
+
+function sanitizeMoreSubTab(raw: unknown): MoreSubTab | null {
+  if (raw === null || raw === undefined) return null;
+  return typeof raw === 'string' && VALID_MORE_SUBTABS.includes(raw as MoreSubTab)
+    ? (raw as MoreSubTab)
+    : null;
 }
 
 export default function App() {
@@ -54,18 +99,42 @@ export default function App() {
     loadBookings()
   );
   const [activeTab, setActiveTab] = useState<NavTab>('home');
-  const [moreSubTab, setMoreSubTab] = useState<MoreSubTab>('locations');
+  const [moreSubTab, setMoreSubTab] = useState<MoreSubTab | null>(null);
   const [themeSettings, setThemeSettings] = useState<ThemeSettings>(() =>
     loadThemeSettings()
   );
   const [venueSettings, setVenueSettings] = useState<VenueSettings>(() =>
     loadVenueSettings()
   );
+  const [userProfile, setUserProfile] = useState<UserProfile>(() =>
+    loadUserProfile()
+  );
+  const [staffMembers, setStaffMembers] = useState<StaffMember[]>(() =>
+    loadStaffMembers()
+  );
+  const [reportTemplate, setReportTemplate] = useState<ReportTemplateSettings>(
+    () => loadReportTemplate()
+  );
+  const [customerContacts, setCustomerContacts] = useState<
+    Record<string, CustomerContact>
+  >(() => loadCustomerContacts());
+  const [isLoggedOut, setIsLoggedOut] = useState<boolean>(() =>
+    loadSessionLoggedOut()
+  );
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+  const [activeOperatorName, setActiveOperatorName] = useState<string | null>(
+    null
+  );
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [homePeriod, setHomePeriod] = useState<PeriodMode>('monthly');
+  const [homePeriodOffset, setHomePeriodOffset] = useState<number>(0);
   const [editingBooking, setEditingBooking] = useState<ScheduleBooking | null>(
     null
   );
+  const [editSlotContext, setEditSlotContext] =
+    useState<ScheduleSlotContext | null>(null);
   const [bookingPrefill, setBookingPrefill] = useState<BookingPrefill | null>(
     null
   );
@@ -82,6 +151,26 @@ export default function App() {
   useEffect(() => {
     saveVenueSettings(venueSettings);
   }, [venueSettings]);
+
+  useEffect(() => {
+    saveUserProfile(userProfile);
+  }, [userProfile]);
+
+  useEffect(() => {
+    saveStaffMembers(staffMembers);
+  }, [staffMembers]);
+
+  useEffect(() => {
+    saveReportTemplate(reportTemplate);
+  }, [reportTemplate]);
+
+  useEffect(() => {
+    saveCustomerContacts(customerContacts);
+  }, [customerContacts]);
+
+  useEffect(() => {
+    saveSessionLoggedOut(isLoggedOut);
+  }, [isLoggedOut]);
 
   // Sync theme mode (system/light/dark) and custom theme variables
   useEffect(() => {
@@ -106,7 +195,7 @@ export default function App() {
     const initialState: AppHistoryState = {
       spilNav: true,
       tab: 'home',
-      moreSubTab: 'locations',
+      moreSubTab: null,
       modalOpen: false,
     };
 
@@ -118,19 +207,21 @@ export default function App() {
       const state = event.state as Partial<AppHistoryState> | null;
       if (state && state.spilNav) {
         setActiveTab(state.tab ?? 'home');
-        setMoreSubTab(state.moreSubTab ?? 'locations');
+        setMoreSubTab(sanitizeMoreSubTab(state.moreSubTab));
         const nextModal = Boolean(state.modalOpen);
         setModalOpen(nextModal);
         modalPushedRef.current = nextModal;
         if (!nextModal) {
           setEditingBooking(null);
+          setEditSlotContext(null);
           setBookingPrefill(null);
         }
       } else {
         setActiveTab('home');
-        setMoreSubTab('locations');
+        setMoreSubTab(null);
         setModalOpen(false);
         setEditingBooking(null);
+        setEditSlotContext(null);
         setBookingPrefill(null);
         modalPushedRef.current = false;
       }
@@ -141,7 +232,11 @@ export default function App() {
   }, []);
 
   const pushNavHistory = useCallback(
-    (nextTab: NavTab, nextMoreSubTab: MoreSubTab, nextModalOpen: boolean) => {
+    (
+      nextTab: NavTab,
+      nextMoreSubTab: MoreSubTab | null,
+      nextModalOpen: boolean
+    ) => {
       const nextState: AppHistoryState = {
         spilNav: true,
         tab: nextTab,
@@ -155,18 +250,28 @@ export default function App() {
 
   const navigateToTab = useCallback(
     (nextTab: NavTab) => {
+      if (nextTab === 'more' && activeTab === 'more' && moreSubTab !== null) {
+        setMoreSubTab(null);
+        pushNavHistory('more', null, false);
+        return;
+      }
       if (nextTab === activeTab && !modalOpen) return;
+      const targetSubTab = nextTab === 'more' ? null : moreSubTab;
+      if (nextTab === 'more') {
+        setMoreSubTab(null);
+      }
       setActiveTab(nextTab);
       setModalOpen(false);
       setEditingBooking(null);
+      setEditSlotContext(null);
       modalPushedRef.current = false;
-      pushNavHistory(nextTab, moreSubTab, false);
+      pushNavHistory(nextTab, targetSubTab, false);
     },
     [activeTab, modalOpen, moreSubTab, pushNavHistory]
   );
 
   const navigateMoreSubTab = useCallback(
-    (nextSubTab: MoreSubTab) => {
+    (nextSubTab: MoreSubTab | null) => {
       if (nextSubTab === moreSubTab && activeTab === 'more') return;
       setMoreSubTab(nextSubTab);
       pushNavHistory('more', nextSubTab, false);
@@ -176,6 +281,7 @@ export default function App() {
 
   const handleOpenAdd = useCallback(() => {
     setEditingBooking(null);
+    setEditSlotContext(null);
     setBookingPrefill(null);
     setModalOpen(true);
     modalPushedRef.current = true;
@@ -183,9 +289,10 @@ export default function App() {
   }, [activeTab, moreSubTab, pushNavHistory]);
 
   const handleOpenEditBooking = useCallback(
-    (booking: ScheduleBooking) => {
+    (booking: ScheduleBooking, slotContext?: ScheduleSlotContext) => {
       setBookingPrefill(null);
       setEditingBooking(booking);
+      setEditSlotContext(slotContext ?? null);
       setModalOpen(true);
       modalPushedRef.current = true;
       pushNavHistory(activeTab, moreSubTab, true);
@@ -196,6 +303,7 @@ export default function App() {
   const handleQuickBookSlot = useCallback(
     (playDate: string, court: string, timeSlot: string) => {
       setEditingBooking(null);
+      setEditSlotContext(null);
       setBookingPrefill({ playDate, court, timeSlot });
       setModalOpen(true);
       modalPushedRef.current = true;
@@ -211,6 +319,7 @@ export default function App() {
     } else {
       setModalOpen(false);
       setEditingBooking(null);
+      setEditSlotContext(null);
       setBookingPrefill(null);
       modalPushedRef.current = false;
     }
@@ -218,7 +327,8 @@ export default function App() {
 
   const handleSaveBooking = (
     data: Omit<ScheduleBooking, 'id' | 'createdAt'>,
-    existingId?: string
+    existingId?: string,
+    multiplePlayDates?: string[]
   ) => {
     if (existingId) {
       setBookings((prev) =>
@@ -229,13 +339,24 @@ export default function App() {
       return;
     }
 
-    const bookingId = `spil-jadwal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const newBooking: ScheduleBooking = {
-      ...data,
-      id: bookingId,
-      createdAt: Date.now(),
-    };
-    setBookings((prev) => [newBooking, ...prev]);
+    const datesToCreate =
+      multiplePlayDates && multiplePlayDates.length > 0
+        ? Array.from(new Set(multiplePlayDates)).sort((a, b) =>
+            a.localeCompare(b)
+          )
+        : [data.playDate];
+
+    const baseNow = Date.now();
+    const createdBookings: ScheduleBooking[] = datesToCreate.map(
+      (targetPlayDate, idx) => ({
+        ...data,
+        playDate: targetPlayDate,
+        id: `spil-jadwal-${baseNow}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+        createdAt: baseNow - idx,
+      })
+    );
+
+    setBookings((prev) => [...createdBookings, ...prev]);
 
     if (data.scheduleType !== 'internal' && data.amount > 0) {
       const categoryLabel =
@@ -246,58 +367,241 @@ export default function App() {
         data.paymentMethod === 'Transfer'
           ? data.paymentMethod
           : 'Transfer';
-      const incomeEntry: SpilEntry = {
-        id: `spil-inc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        type: 'income',
-        date: data.paymentDate || data.playDate,
-        title: `Jadwal ${categoryLabel} · ${data.bookerName}`,
-        category: 'Setoran Lapangan',
-        location: data.courts.join(', '),
-        amount: data.amount,
-        method: entryMethod,
-        pic: data.bookerName,
-        notes: `${data.timeSlots.join(', ')}${data.clubName ? ` · Klub: ${data.clubName}` : ''}`,
-        createdAt: Date.now(),
-      };
-      setEntries((prev) => [incomeEntry, ...prev]);
+      const createdEntries: SpilEntry[] = datesToCreate.map(
+        (targetPlayDate, idx) => ({
+          id: `spil-inc-${baseNow}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+          type: 'income',
+          date: data.paymentDate || targetPlayDate,
+          title: `Jadwal ${categoryLabel} · ${data.bookerName}`,
+          category: 'Setoran Lapangan',
+          location: data.courts.join(', '),
+          amount: data.amount,
+          method: entryMethod,
+          pic: data.bookerName,
+          notes: `${data.timeSlots.join(', ')}${data.clubName ? ` · Klub: ${data.clubName}` : ''}`,
+          createdAt: baseNow - idx,
+        })
+      );
+      setEntries((prev) => [...createdEntries, ...prev]);
     }
   };
 
-  const handleDeleteBooking = (id: string) => {
-    setBookings((prev) => prev.filter((item) => item.id !== id));
+  const handleRescheduleBooking = (payload: RescheduleBookingPayload) => {
+    setBookings((prev) => {
+      const original = prev.find((b) => b.id === payload.originalBookingId);
+      if (!original) return prev;
+
+      const baseNow = Date.now();
+      const originLabel = `Reschedule dari ${formatTanggalPendek(payload.sourceDate)} · ${payload.sourceCourt} (${payload.sourceSlots.join(', ')})`;
+      const resolvedNote = payload.notes || originLabel;
+
+      if (original.scheduleType === 'membership') {
+        const nextExcluded = [
+          ...(original.excludedSlots ?? []),
+          ...payload.sourceSlots.map((slot) => ({
+            date: payload.sourceDate,
+            court: payload.sourceCourt,
+            timeSlot: slot,
+          })),
+        ];
+
+        const movedBooking: ScheduleBooking = {
+          id: `spil-jadwal-${baseNow}-${Math.random().toString(36).slice(2, 7)}`,
+          scheduleType: 'regular',
+          playDate: payload.targetDate,
+          bookerName: original.bookerName,
+          clubName: original.clubName,
+          courts: [payload.targetCourt],
+          timeSlots: payload.targetSlots,
+          courtTimeSlots: { [payload.targetCourt]: payload.targetSlots },
+          paymentMethod: original.paymentMethod,
+          paymentDate: original.paymentDate,
+          amount: 0,
+          notes: resolvedNote,
+          createdAt: baseNow,
+        };
+
+        const updatedPrev = prev.map((b) =>
+          b.id === original.id ? { ...b, excludedSlots: nextExcluded } : b
+        );
+        return [movedBooking, ...updatedPrev];
+      }
+
+      // Regular or Internal booking: keep unselected courts/hours on original, split moved hours to new booking
+      const nextCourtTimeSlots: Record<string, string[]> = {};
+      let totalOriginalSlots = 0;
+
+      for (const c of original.courts) {
+        const currentSlots =
+          original.courtTimeSlots?.[c] ?? original.timeSlots;
+        totalOriginalSlots += currentSlots.length;
+        if (c === payload.sourceCourt) {
+          const remaining = currentSlots.filter(
+            (s) => !payload.sourceSlots.includes(s)
+          );
+          if (remaining.length > 0) {
+            nextCourtTimeSlots[c] = remaining;
+          }
+        } else if (currentSlots.length > 0) {
+          nextCourtTimeSlots[c] = currentSlots;
+        }
+      }
+
+      const remainingCourts = original.courts.filter(
+        (c) => (nextCourtTimeSlots[c]?.length ?? 0) > 0
+      );
+
+      // If every slot was moved, update the original booking in-place
+      if (remainingCourts.length === 0) {
+        return prev.map((b) =>
+          b.id === original.id
+            ? {
+                ...b,
+                playDate: payload.targetDate,
+                courts: [payload.targetCourt],
+                timeSlots: payload.targetSlots,
+                courtTimeSlots: {
+                  [payload.targetCourt]: payload.targetSlots,
+                },
+                notes: payload.notes || b.notes,
+              }
+            : b
+        );
+      }
+
+      const remainingUnionSlots = Array.from(
+        new Set(remainingCourts.flatMap((c) => nextCourtTimeSlots[c] ?? []))
+      );
+      const movedAmount =
+        original.amount > 0
+          ? Math.round(
+              (original.amount * payload.sourceSlots.length) /
+                Math.max(1, totalOriginalSlots)
+            )
+          : 0;
+      const remainingAmount = Math.max(0, original.amount - movedAmount);
+
+      const movedBooking: ScheduleBooking = {
+        id: `spil-jadwal-${baseNow}-${Math.random().toString(36).slice(2, 7)}`,
+        scheduleType: original.scheduleType,
+        playDate: payload.targetDate,
+        bookerName: original.bookerName,
+        clubName: original.clubName,
+        courts: [payload.targetCourt],
+        timeSlots: payload.targetSlots,
+        courtTimeSlots: { [payload.targetCourt]: payload.targetSlots },
+        paymentMethod: original.paymentMethod,
+        paymentDate: original.paymentDate,
+        discountType: original.discountType,
+        discountValue: original.discountValue,
+        discountScope: original.discountScope,
+        discountNote: original.discountNote,
+        amount: movedAmount,
+        notes: resolvedNote,
+        createdAt: baseNow,
+      };
+
+      const updatedPrev = prev.map((b) =>
+        b.id === original.id
+          ? {
+              ...b,
+              courts: remainingCourts,
+              timeSlots: remainingUnionSlots,
+              courtTimeSlots: nextCourtTimeSlots,
+              amount: remainingAmount,
+            }
+          : b
+      );
+
+      return [movedBooking, ...updatedPrev];
+    });
   };
 
-  const handleImportEntries = (imported: SpilEntry[]) => {
-    setEntries(imported);
+  const handleRestoreBackup = (payload: Partial<FullSpilBackupPayload>) => {
+    if (payload.entries) setEntries(payload.entries);
+    if (payload.bookings) setBookings(payload.bookings);
+    if (payload.venueSettings) setVenueSettings(payload.venueSettings);
+    if (payload.themeSettings) setThemeSettings(payload.themeSettings);
+    if (payload.staffMembers) setStaffMembers(payload.staffMembers);
+    if (payload.reportTemplate) setReportTemplate(payload.reportTemplate);
+    if (payload.userProfile) setUserProfile(payload.userProfile);
   };
 
   const handleResetSample = () => {
     setEntries(buildSampleEntries());
+    setBookings(buildSampleBookings());
   };
+
+  const handleSaveCustomerContact = useCallback((contact: CustomerContact) => {
+    setCustomerContacts((prev) => ({
+      ...prev,
+      [contact.key]: contact,
+    }));
+  }, []);
+
+  const handleUpdateBookingPaymentDate = useCallback(
+    (bookingId: string, paymentDate: string) => {
+      setBookings((prev) =>
+        prev.map((item) =>
+          item.id === bookingId ? { ...item, paymentDate } : item
+        )
+      );
+    },
+    []
+  );
 
   const handleClearAll = () => {
     setEntries([]);
     setBookings([]);
   };
 
+  const handleConfirmLogout = () => {
+    setLogoutModalOpen(false);
+    setActiveOperatorName(null);
+    setIsLoggedOut(true);
+  };
+
+  const handleLogin = (selectedName: string) => {
+    setActiveOperatorName(selectedName);
+    setIsLoggedOut(false);
+  };
+
   const isHomeTab = activeTab === 'home';
   const isScheduleTab = activeTab === 'schedule';
+  const isMoreMenuLocked = activeTab === 'more' && moreSubTab === null;
+
+  if (isLoggedOut) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <LoginView
+          profile={userProfile}
+          staffMembers={staffMembers}
+          venueSettings={venueSettings}
+          onLogin={handleLogin}
+        />
+      </MotionConfig>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`relative flex flex-col bg-[#d6e0ec] dark:bg-[#03060f] text-slate-900 dark:text-slate-100 transition-colors duration-200 ${
-          isScheduleTab ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
+        className={`relative flex flex-col bg-white dark:bg-[#03060f] text-slate-900 dark:text-slate-100 transition-colors duration-200 ${
+          isScheduleTab || isMoreMenuLocked
+            ? 'h-[100dvh] overflow-hidden'
+            : 'min-h-screen'
         }`}
       >
         <div
           className={`relative z-10 flex flex-col ${
-            isScheduleTab ? 'h-full min-h-0' : 'min-h-screen'
+            isScheduleTab || isMoreMenuLocked
+              ? 'h-full min-h-0'
+              : 'min-h-screen'
           }`}
         >
-          {/* Clean Top Bar: SPIL Brand Only (exact 56px / h-14 height for flush sticky stacking) */}
+          {/* Fixed Top Header: SPIL Brand across all tabs & submenus */}
           <header
-            className={`shrink-0 h-14 sticky top-0 z-30 px-4 sm:px-8 flex items-center ${
+            className={`fixed top-0 inset-x-0 h-14 z-30 px-4 sm:px-8 flex items-center ${
               isHomeTab
                 ? 'bg-transparent border-b-0'
                 : 'glass-header'
@@ -312,6 +616,20 @@ export default function App() {
                   SPIL
                 </span>
               </div>
+
+              {isHomeTab && (
+                <motion.button
+                  type="button"
+                  onClick={() => setExportModalOpen(true)}
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.96 }}
+                  aria-label="Export Laporan"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold glass-surface text-slate-800 dark:text-slate-100 hover:border-[var(--spil-accent)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <IoDownloadOutline className="w-4 h-4 text-[var(--spil-accent-text)] shrink-0" />
+                  <span>Export</span>
+                </motion.button>
+              )}
             </div>
           </header>
 
@@ -319,24 +637,43 @@ export default function App() {
           <main
             className={`flex-1 max-w-[1320px] w-full mx-auto ${
               isHomeTab
-                ? 'px-4 sm:px-8 pt-0 pb-36 lg:pb-28'
+                ? 'px-4 sm:px-8 pt-14 pb-36 lg:pb-28'
                 : isScheduleTab
-                  ? 'min-h-0 flex flex-col px-4 sm:px-8 pt-4 sm:pt-6 pb-[74px]'
-                  : 'p-4 sm:p-8 pb-36 lg:pb-28'
+                  ? 'min-h-0 flex flex-col px-4 sm:px-8 pt-[72px] sm:pt-[80px] pb-[74px]'
+                  : isMoreMenuLocked
+                    ? 'min-h-0 flex flex-col px-4 sm:px-8 pt-[116px] sm:pt-[124px] pb-[84px]'
+                    : 'px-4 sm:px-8 pt-[116px] sm:pt-[128px] pb-36 lg:pb-28'
             }`}
           >
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeTab}
-                initial={{ opacity: 0, y: isHomeTab ? 0 : 10 }}
+                initial={{
+                  opacity: 0,
+                  y: isHomeTab || activeTab === 'more' ? 0 : 10,
+                }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: isHomeTab ? 0 : -8 }}
+                exit={{
+                  opacity: 0,
+                  y: isHomeTab || activeTab === 'more' ? 0 : -8,
+                }}
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                 className={
-                  isScheduleTab ? 'flex-1 min-h-0 flex flex-col' : undefined
+                  isScheduleTab || isMoreMenuLocked
+                    ? 'flex-1 min-h-0 flex flex-col'
+                    : undefined
                 }
               >
-                {activeTab === 'home' && <OverviewView entries={entries} />}
+                {activeTab === 'home' && (
+                  <OverviewView
+                    entries={entries}
+                    bookings={bookings}
+                    period={homePeriod}
+                    periodOffset={homePeriodOffset}
+                    onChangePeriod={setHomePeriod}
+                    onChangePeriodOffset={setHomePeriodOffset}
+                  />
+                )}
 
                 {activeTab === 'schedule' && (
                   <ScheduleView
@@ -354,14 +691,24 @@ export default function App() {
                     subTab={moreSubTab}
                     themeSettings={themeSettings}
                     venueSettings={venueSettings}
+                    userProfile={userProfile}
+                    staffMembers={staffMembers}
+                    reportTemplate={reportTemplate}
+                    customerContacts={customerContacts}
                     onChangeThemeSettings={setThemeSettings}
                     onChangeVenueSettings={setVenueSettings}
-                    onDeleteBooking={handleDeleteBooking}
+                    onChangeUserProfile={setUserProfile}
+                    onChangeStaffMembers={setStaffMembers}
+                    onChangeReportTemplate={setReportTemplate}
+                    onSaveCustomerContact={handleSaveCustomerContact}
+                    onUpdateBookingPaymentDate={handleUpdateBookingPaymentDate}
+                    onEditBooking={(booking) => handleOpenEditBooking(booking)}
                     onChangeSubTab={navigateMoreSubTab}
-                    onAddNew={handleOpenAdd}
-                    onImportEntries={handleImportEntries}
+                    onRestoreBackup={handleRestoreBackup}
                     onResetSample={handleResetSample}
                     onClearAll={handleClearAll}
+                    onOpenExport={() => setExportModalOpen(true)}
+                    onRequestLogout={() => setLogoutModalOpen(true)}
                   />
                 )}
               </motion.div>
@@ -436,11 +783,38 @@ export default function App() {
         <EntryModal
           isOpen={modalOpen}
           editingBooking={editingBooking}
+          editSlotContext={editSlotContext}
           prefill={bookingPrefill}
           bookings={bookings}
           venueSettings={venueSettings}
           onClose={handleCloseModal}
           onSaveBooking={handleSaveBooking}
+          onRescheduleBooking={handleRescheduleBooking}
+        />
+
+        {/* Konfirmasi Export Report Modal */}
+        <ExportReportModal
+          isOpen={exportModalOpen}
+          entries={entries}
+          bookings={bookings}
+          venueName={venueSettings.venueName}
+          initialRangeMode={
+            activeTab === 'more'
+              ? reportTemplate.defaultRangeMode
+              : homePeriod
+          }
+          initialPeriodOffset={homePeriodOffset}
+          reportTemplate={reportTemplate}
+          onClose={() => setExportModalOpen(false)}
+        />
+
+        {/* Konfirmasi Logout Modal */}
+        <LogoutConfirmModal
+          isOpen={logoutModalOpen}
+          operatorName={activeOperatorName || userProfile.fullName}
+          venueName={venueSettings.venueName}
+          onCancel={() => setLogoutModalOpen(false)}
+          onConfirm={handleConfirmLogout}
         />
       </div>
     </MotionConfig>

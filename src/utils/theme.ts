@@ -20,6 +20,71 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
   };
 }
 
+function rgbToHsl(
+  r: number,
+  g: number,
+  b: number
+): { h: number; s: number; l: number } {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case rn:
+        h = (gn - bn) / d + (gn < bn ? 6 : 0);
+        break;
+      case gn:
+        h = (bn - rn) / d + 2;
+        break;
+      default:
+        h = (rn - gn) / d + 4;
+        break;
+    }
+    h /= 6;
+  }
+
+  return { h, s, l };
+}
+
+function hslToRgb(
+  h: number,
+  s: number,
+  l: number
+): { r: number; g: number; b: number } {
+  if (s === 0) {
+    const v = Math.round(l * 255);
+    return { r: v, g: v, b: v };
+  }
+  const hue2rgb = (p: number, q: number, t: number): number => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return {
+    r: Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
+    g: Math.round(hue2rgb(p, q, h) * 255),
+    b: Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
+  };
+}
+
+function rgbToCss({ r, g, b }: { r: number; g: number; b: number }): string {
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
 function getRelativeLuminance(r: number, g: number, b: number): number {
   const [rs, gs, bs] = [r, g, b].map((v) => {
     const s = v / 255;
@@ -28,19 +93,26 @@ function getRelativeLuminance(r: number, g: number, b: number): number {
   return 0.2126 * rs + 0.7152 * gs + 0.0722 * bs;
 }
 
-export function getReadableForeground(hex: string): string {
-  const { r, g, b } = hexToRgb(hex);
+export function getReadableForeground(
+  hexOrRgb: string,
+  preferWhiteOnStandard = false
+): string {
+  const match = hexOrRgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/i);
+  const { r, g, b } = match
+    ? {
+        r: Number(match[1]),
+        g: Number(match[2]),
+        b: Number(match[3]),
+      }
+    : hexToRgb(hexOrRgb);
   const lum = getRelativeLuminance(r, g, b);
-  // Dark slate when accent is bright (like #35B2EF), white when dark
-  return lum > 0.32 ? '#0f172a' : '#ffffff';
-}
-
-function darkenHex(hex: string, factor = 0.28): string {
-  const { r, g, b } = hexToRgb(hex);
-  const dr = Math.max(0, Math.round(r * (1 - factor)));
-  const dg = Math.max(0, Math.round(g * (1 - factor)));
-  const db = Math.max(0, Math.round(b * (1 - factor)));
-  return `rgb(${dr}, ${dg}, ${db})`;
+  if (preferWhiteOnStandard) {
+    // Light Theme: white foreground on blue (#35B2EF) and standard saturated accents;
+    // only switch to dark slate for ultra-pale/pastel colors
+    return lum > 0.65 ? '#0f172a' : '#ffffff';
+  }
+  // Dark Theme: normal luminance contrast (#0f172a on bright #35B2EF, white on deep accents)
+  return lum > 0.35 ? '#0f172a' : '#ffffff';
 }
 
 function lightenHex(hex: string, factor = 0.22): string {
@@ -51,6 +123,48 @@ function lightenHex(hex: string, factor = 0.22): string {
   return `rgb(${lr}, ${lg}, ${lb})`;
 }
 
+function tuneLightModeAccent(hex: string): {
+  accentCss: string;
+  accentRgb: { r: number; g: number; b: number };
+  accentTextCss: string;
+} {
+  const baseRgb = hexToRgb(hex);
+  const baseLum = getRelativeLuminance(baseRgb.r, baseRgb.g, baseRgb.b);
+  const { h, s, l } = rgbToHsl(baseRgb.r, baseRgb.g, baseRgb.b);
+
+  // Keep Light Theme accent vivid & visible against pure white surfaces
+  let accentRgb = baseRgb;
+  if (baseLum > 0.5) {
+    let targetL = l;
+    const boostedS = s > 0.08 ? Math.min(0.95, s * 1.06) : s;
+    for (let i = 0; i < 16; i++) {
+      targetL = Math.max(0.22, targetL - 0.025);
+      const candidate = hslToRgb(h, boostedS, targetL);
+      if (getRelativeLuminance(candidate.r, candidate.g, candidate.b) <= 0.45) {
+        accentRgb = candidate;
+        break;
+      }
+    }
+  }
+
+  // Ensure accessible WCAG contrast (>= 4.5:1) for accent text/icons on white surfaces
+  let textRgb = baseRgb;
+  let textLum = baseLum;
+  let textL = l;
+  const textS = s > 0.08 ? Math.min(0.96, s * 1.08) : s;
+  for (let i = 0; i < 24 && textLum > 0.095; i++) {
+    textL = Math.max(0.14, textL - 0.03);
+    textRgb = hslToRgb(h, textS, textL);
+    textLum = getRelativeLuminance(textRgb.r, textRgb.g, textRgb.b);
+  }
+
+  return {
+    accentCss: rgbToCss(accentRgb),
+    accentRgb,
+    accentTextCss: rgbToCss(textRgb),
+  };
+}
+
 export function applyThemeVariables(
   settings: ThemeSettings,
   isDark: boolean
@@ -59,25 +173,40 @@ export function applyThemeVariables(
   const { r, g, b } = hexToRgb(settings.accentColor);
   const lum = getRelativeLuminance(r, g, b);
 
-  root.style.setProperty('--spil-accent', settings.accentColor);
-  root.style.setProperty(
-    '--spil-accent-fg',
-    getReadableForeground(settings.accentColor)
-  );
-  root.style.setProperty('--spil-accent-soft', `rgba(${r}, ${g}, ${b}, 0.16)`);
-  root.style.setProperty('--spil-accent-glow', `rgba(${r}, ${g}, ${b}, 0.22)`);
-
-  // Ensure accessible accent text on light & dark glass surfaces
   if (isDark) {
+    root.style.setProperty('--spil-accent', settings.accentColor);
+    root.style.setProperty(
+      '--spil-accent-fg',
+      getReadableForeground(settings.accentColor, false)
+    );
+    root.style.setProperty(
+      '--spil-accent-soft',
+      `rgba(${r}, ${g}, ${b}, 0.16)`
+    );
+    root.style.setProperty(
+      '--spil-accent-glow',
+      `rgba(${r}, ${g}, ${b}, 0.22)`
+    );
     root.style.setProperty(
       '--spil-accent-text',
       lum < 0.22 ? lightenHex(settings.accentColor, 0.4) : settings.accentColor
     );
   } else {
+    const tuned = tuneLightModeAccent(settings.accentColor);
+    root.style.setProperty('--spil-accent', tuned.accentCss);
     root.style.setProperty(
-      '--spil-accent-text',
-      lum > 0.3 ? darkenHex(settings.accentColor, 0.35) : settings.accentColor
+      '--spil-accent-fg',
+      getReadableForeground(tuned.accentCss, true)
     );
+    root.style.setProperty(
+      '--spil-accent-soft',
+      `rgba(${tuned.accentRgb.r}, ${tuned.accentRgb.g}, ${tuned.accentRgb.b}, 0.14)`
+    );
+    root.style.setProperty(
+      '--spil-accent-glow',
+      `rgba(${tuned.accentRgb.r}, ${tuned.accentRgb.g}, ${tuned.accentRgb.b}, 0.22)`
+    );
+    root.style.setProperty('--spil-accent-text', tuned.accentTextCss);
   }
 
   root.style.setProperty('--spil-blur', `${settings.glassBlur}px`);
@@ -85,34 +214,36 @@ export function applyThemeVariables(
   if (settings.glassOpacity === 'transparent') {
     root.style.setProperty(
       '--spil-glass-bg',
-      isDark ? 'rgba(2, 6, 23, 0.58)' : 'rgba(15, 23, 42, 0.16)'
+      isDark ? 'rgba(2, 6, 23, 0.58)' : 'rgba(255, 255, 255, 0.8)'
     );
     root.style.setProperty(
       '--spil-glass-bar-bg',
-      isDark ? 'rgba(2, 6, 23, 0.65)' : 'rgba(15, 23, 42, 0.2)'
+      isDark ? 'rgba(2, 6, 23, 0.65)' : 'rgba(255, 255, 255, 0.88)'
     );
     root.style.setProperty(
       '--spil-glass-modal-bg',
-      isDark ? 'rgba(2, 6, 23, 0.8)' : 'rgba(15, 23, 42, 0.3)'
+      isDark ? 'rgba(2, 6, 23, 0.8)' : 'rgba(255, 255, 255, 0.94)'
     );
     root.style.setProperty(
       '--spil-glass-tile-bg',
-      isDark ? 'rgba(15, 23, 42, 0.68)' : 'rgba(15, 23, 42, 0.13)'
+      isDark ? 'rgba(15, 23, 42, 0.68)' : 'rgba(255, 255, 255, 0.74)'
     );
     return;
   }
 
   const alphaMap = {
     transparent: 0,
-    balanced: isDark ? 0.72 : 0.24,
-    frosted: isDark ? 0.85 : 0.34,
+    balanced: isDark ? 0.72 : 0.88,
+    frosted: isDark ? 0.85 : 0.96,
   } as const;
 
   const alpha = alphaMap[settings.glassOpacity];
-  const barAlpha = Math.min(0.9, alpha + (isDark ? 0.06 : 0.04));
+  const barAlpha = isDark
+    ? Math.min(0.9, alpha + 0.06)
+    : Math.min(0.98, alpha + 0.04);
   const modalAlpha = isDark
     ? Math.min(0.94, alpha + 0.12)
-    : Math.min(0.46, alpha + 0.1);
+    : Math.min(0.99, alpha + 0.06);
 
   if (isDark) {
     root.style.setProperty(
@@ -134,19 +265,19 @@ export function applyThemeVariables(
   } else {
     root.style.setProperty(
       '--spil-glass-bg',
-      `rgba(15, 23, 42, ${alpha})`
+      `rgba(255, 255, 255, ${alpha})`
     );
     root.style.setProperty(
       '--spil-glass-bar-bg',
-      `rgba(15, 23, 42, ${barAlpha})`
+      `rgba(255, 255, 255, ${barAlpha})`
     );
     root.style.setProperty(
       '--spil-glass-modal-bg',
-      `rgba(15, 23, 42, ${modalAlpha})`
+      `rgba(255, 255, 255, ${modalAlpha})`
     );
     root.style.setProperty(
       '--spil-glass-tile-bg',
-      `rgba(15, 23, 42, ${Math.max(0.1, alpha - 0.03)})`
+      `rgba(255, 255, 255, ${Math.max(0.75, alpha - 0.04)})`
     );
   }
 }

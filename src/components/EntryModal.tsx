@@ -21,18 +21,27 @@ import {
 } from 'react-icons/io5';
 import {
   DEFAULT_VENUE_PAYMENT_OPTIONS,
+  DiscountScope,
+  DiscountType,
   ScheduleBooking,
+  ScheduleSlotContext,
   ScheduleType,
+  VenueDiscountPreset,
   VenueSettings,
 } from '../types/spil';
 import {
   buildVenueCourtNames,
+  computeNetHourlyRate,
+  countMembershipSessionDays,
+  formatRupiah,
+  formatTanggalPendek,
   generateOperationalTimeSlots,
+  getBookingActiveSlotsForDateCourt,
   getLocalIsoDate,
   getLocalIsoMonth,
   getOccupiedTimeSlots,
 } from '../utils/format';
-import { GlassDatePicker } from './GlassDatePicker';
+import { GlassDatePicker, GlassMultiDatePicker } from './GlassDatePicker';
 import { GlassDaysDropdown } from './GlassDaysDropdown';
 import { GlassMonthPicker } from './GlassMonthPicker';
 
@@ -42,17 +51,31 @@ export interface BookingPrefill {
   timeSlot: string;
 }
 
+export interface RescheduleBookingPayload {
+  originalBookingId: string;
+  sourceDate: string;
+  sourceCourt: string;
+  sourceSlots: string[];
+  targetDate: string;
+  targetCourt: string;
+  targetSlots: string[];
+  notes: string;
+}
+
 interface EntryModalProps {
   isOpen: boolean;
   editingBooking: ScheduleBooking | null;
+  editSlotContext?: ScheduleSlotContext | null;
   prefill?: BookingPrefill | null;
   bookings: ScheduleBooking[];
   venueSettings: VenueSettings;
   onClose: () => void;
   onSaveBooking: (
     data: Omit<ScheduleBooking, 'id' | 'createdAt'>,
-    existingId?: string
+    existingId?: string,
+    multiplePlayDates?: string[]
   ) => void;
+  onRescheduleBooking?: (payload: RescheduleBookingPayload) => void;
 }
 
 const SCHEDULE_TABS: { id: ScheduleType; label: string }[] = [
@@ -64,14 +87,19 @@ const SCHEDULE_TABS: { id: ScheduleType; label: string }[] = [
 export const EntryModal: React.FC<EntryModalProps> = ({
   isOpen,
   editingBooking,
+  editSlotContext,
   prefill,
   bookings,
   venueSettings,
   onClose,
   onSaveBooking,
+  onRescheduleBooking,
 }) => {
   const [scheduleType, setScheduleType] = useState<ScheduleType>('regular');
   const [playDate, setPlayDate] = useState<string>(getLocalIsoDate());
+  const [playDates, setPlayDates] = useState<string[]>(() => [
+    getLocalIsoDate(),
+  ]);
   const [membershipMonth, setMembershipMonth] = useState<string>(
     getLocalIsoMonth()
   );
@@ -90,8 +118,28 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     DEFAULT_VENUE_PAYMENT_OPTIONS[0]
   );
   const [paymentDate, setPaymentDate] = useState<string>('');
+  const [hasDiscount, setHasDiscount] = useState<boolean>(false);
+  const [discountType, setDiscountType] = useState<DiscountType>('nominal');
+  const [discountValue, setDiscountValue] = useState<string>('');
+  const [discountScope, setDiscountScope] = useState<DiscountScope>('total');
+  const [useDiscountNote, setUseDiscountNote] = useState<boolean>(false);
+  const [discountNote, setDiscountNote] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [error, setError] = useState<string>('');
+  const [editMode, setEditMode] = useState<'reschedule_partial' | 'edit_full'>(
+    'edit_full'
+  );
+  const [rescheduleSourceSlots, setRescheduleSourceSlots] = useState<string[]>(
+    []
+  );
+  const [rescheduleTargetDate, setRescheduleTargetDate] = useState<string>(
+    getLocalIsoDate()
+  );
+  const [rescheduleTargetCourt, setRescheduleTargetCourt] =
+    useState<string>('');
+  const [rescheduleTargetSlots, setRescheduleTargetSlots] = useState<string[]>(
+    []
+  );
 
   // Horizontal gesture carousel state for Jam Main across multiple courts
   const jamViewportRef = useRef<HTMLDivElement | null>(null);
@@ -133,6 +181,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     if (editingBooking) {
       setScheduleType(editingBooking.scheduleType);
       setPlayDate(editingBooking.playDate);
+      setPlayDates(editingBooking.playDate ? [editingBooking.playDate] : []);
       setMembershipMonth(
         editingBooking.membershipMonth ||
           editingBooking.playDate.slice(0, 7) ||
@@ -166,12 +215,78 @@ export const EntryModal: React.FC<EntryModalProps> = ({
           : paymentOptions[0]
       );
       setPaymentDate(editingBooking.paymentDate);
+
+      const hasExistingDiscount = Boolean(
+        editingBooking.discountValue && editingBooking.discountValue > 0
+      );
+      const existingDiscType: DiscountType =
+        editingBooking.discountType === 'percent' ? 'percent' : 'nominal';
+      const existingDiscScope: DiscountScope =
+        editingBooking.discountScope ??
+        (editingBooking.scheduleType === 'membership' ? 'per_hour' : 'total');
+      setHasDiscount(hasExistingDiscount);
+      setDiscountType(existingDiscType);
+      setDiscountScope(existingDiscScope);
+      setDiscountValue(
+        hasExistingDiscount && editingBooking.discountValue
+          ? existingDiscType === 'nominal'
+            ? new Intl.NumberFormat('id-ID').format(editingBooking.discountValue)
+            : String(editingBooking.discountValue)
+          : ''
+      );
+      const existingDiscNote = editingBooking.discountNote?.trim() ?? '';
+      setUseDiscountNote(Boolean(existingDiscNote));
+      setDiscountNote(existingDiscNote);
+
       setNotes(editingBooking.notes);
+
+      const contextDate = editSlotContext?.date || editingBooking.playDate;
+      const contextCourt =
+        editSlotContext?.court || editingBooking.courts[0] || '';
+      const activeSlotsOnContextCourt = contextCourt
+        ? getBookingActiveSlotsForDateCourt(
+            editingBooking,
+            contextDate,
+            contextCourt
+          )
+        : [];
+      const totalSlotsInBooking = editingBooking.courts.reduce(
+        (sum, c) =>
+          sum +
+          getBookingActiveSlotsForDateCourt(editingBooking, contextDate, c)
+            .length,
+        0
+      );
+      const shouldUsePartial = Boolean(
+        editSlotContext &&
+          onRescheduleBooking &&
+          (editingBooking.scheduleType === 'membership' ||
+            totalSlotsInBooking > 1 ||
+            editingBooking.courts.length > 1)
+      );
+
+      setEditMode(shouldUsePartial ? 'reschedule_partial' : 'edit_full');
+      const defaultSourceSlot =
+        editSlotContext?.timeSlot &&
+        activeSlotsOnContextCourt.includes(editSlotContext.timeSlot)
+          ? [editSlotContext.timeSlot]
+          : activeSlotsOnContextCourt.slice(0, 1);
+      setRescheduleSourceSlots(defaultSourceSlot);
+      setRescheduleTargetDate(contextDate);
+      setRescheduleTargetCourt(contextCourt);
+      setRescheduleTargetSlots([]);
     } else if (prefill) {
+      const prefillDate = prefill.playDate || getLocalIsoDate();
+      setEditMode('edit_full');
+      setRescheduleSourceSlots([]);
+      setRescheduleTargetDate(prefillDate);
+      setRescheduleTargetCourt(prefill.court || '');
+      setRescheduleTargetSlots([]);
       setScheduleType('regular');
-      setPlayDate(prefill.playDate || getLocalIsoDate());
+      setPlayDate(prefillDate);
+      setPlayDates([prefillDate]);
       setMembershipMonth(
-        (prefill.playDate || getLocalIsoDate()).slice(0, 7) ||
+        prefillDate.slice(0, 7) ||
           getLocalIsoMonth()
       );
       setMembershipDays([]);
@@ -187,10 +302,23 @@ export const EntryModal: React.FC<EntryModalProps> = ({
       setSyncHours(true);
       setPaymentMethod(paymentOptions[0]);
       setPaymentDate('');
+      setHasDiscount(false);
+      setDiscountType('nominal');
+      setDiscountScope('total');
+      setDiscountValue('');
+      setUseDiscountNote(false);
+      setDiscountNote('');
       setNotes('');
     } else {
+      const todayIso = getLocalIsoDate();
+      setEditMode('edit_full');
+      setRescheduleSourceSlots([]);
+      setRescheduleTargetDate(todayIso);
+      setRescheduleTargetCourt('');
+      setRescheduleTargetSlots([]);
       setScheduleType('regular');
-      setPlayDate(getLocalIsoDate());
+      setPlayDate(todayIso);
+      setPlayDates([todayIso]);
       setMembershipMonth(getLocalIsoMonth());
       setMembershipDays([]);
       setBookerName('');
@@ -201,9 +329,23 @@ export const EntryModal: React.FC<EntryModalProps> = ({
       setSyncHours(true); // Defaultnya Samakan Jam
       setPaymentMethod(paymentOptions[0]);
       setPaymentDate(''); // Default kosong, diisi otomatis tanggal input saat disimpan
+      setHasDiscount(false);
+      setDiscountType('nominal');
+      setDiscountScope('total');
+      setDiscountValue('');
+      setUseDiscountNote(false);
+      setDiscountNote('');
       setNotes('');
     }
-  }, [isOpen, editingBooking, prefill, paymentOptions, jamCarouselX]);
+  }, [
+    isOpen,
+    editingBooking,
+    editSlotContext,
+    onRescheduleBooking,
+    prefill,
+    paymentOptions,
+    jamCarouselX,
+  ]);
 
   // Lock page scroll behind modal
   useEffect(() => {
@@ -285,6 +427,8 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     jamCarouselX,
   ]);
 
+  const isMultiRegular = scheduleType === 'regular' && !editingBooking;
+
   // Occupied slots computed per individual court
   const occupiedSlotsByCourt = useMemo(() => {
     const map: Record<string, Map<string, string>> = {};
@@ -295,6 +439,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         selectedCourts: [court],
         scheduleType,
         playDate,
+        playDates: isMultiRegular ? playDates : undefined,
         membershipMonth,
         membershipDays,
         ignoreBookingId: editingBooking?.id,
@@ -307,6 +452,8 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     orderedSelectedCourts,
     scheduleType,
     playDate,
+    playDates,
+    isMultiRegular,
     membershipMonth,
     membershipDays,
     editingBooking?.id,
@@ -326,6 +473,78 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     }
     return union;
   }, [orderedSelectedCourts, occupiedSlotsByCourt]);
+
+  const sourceContextSlots = useMemo(() => {
+    if (!editingBooking || !editSlotContext) return [];
+    const active = getBookingActiveSlotsForDateCourt(
+      editingBooking,
+      editSlotContext.date,
+      editSlotContext.court
+    );
+    return timeSlotOptions.filter((s) => active.includes(s));
+  }, [editingBooking, editSlotContext, timeSlotOptions]);
+
+  const canPartialReschedule = useMemo(() => {
+    if (!editingBooking || !editSlotContext || !onRescheduleBooking) {
+      return false;
+    }
+    const totalActiveSlots = editingBooking.courts.reduce(
+      (sum, c) =>
+        sum +
+        getBookingActiveSlotsForDateCourt(
+          editingBooking,
+          editSlotContext.date,
+          c
+        ).length,
+      0
+    );
+    return (
+      editingBooking.scheduleType === 'membership' ||
+      totalActiveSlots > 1 ||
+      editingBooking.courts.length > 1
+    );
+  }, [editingBooking, editSlotContext, onRescheduleBooking]);
+
+  const rescheduleTargetOccupied = useMemo(() => {
+    if (!isOpen || !editingBooking || editMode !== 'reschedule_partial') {
+      return new Map<string, string>();
+    }
+    return getOccupiedTimeSlots({
+      bookings,
+      timeSlots: timeSlotOptions,
+      selectedCourts: rescheduleTargetCourt ? [rescheduleTargetCourt] : [],
+      scheduleType: 'regular',
+      playDate: rescheduleTargetDate,
+      membershipMonth: '',
+      membershipDays: [],
+      ignoreSlotTarget: editSlotContext
+        ? {
+            bookingId: editingBooking.id,
+            date: editSlotContext.date,
+            court: editSlotContext.court,
+            slots: rescheduleSourceSlots,
+          }
+        : undefined,
+    });
+  }, [
+    isOpen,
+    editingBooking,
+    editMode,
+    bookings,
+    timeSlotOptions,
+    rescheduleTargetCourt,
+    rescheduleTargetDate,
+    editSlotContext,
+    rescheduleSourceSlots,
+  ]);
+
+  useEffect(() => {
+    if (editMode !== 'reschedule_partial') return;
+    setRescheduleTargetSlots((prev) => {
+      const filtered = prev.filter((s) => !rescheduleTargetOccupied.has(s));
+      return filtered.length !== prev.length ? filtered : prev;
+    });
+  }, [editMode, rescheduleTargetOccupied]);
 
   // Automatically strip any slot that conflicts for its court
   useEffect(() => {
@@ -348,6 +567,172 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     });
   }, [orderedSelectedCourts, occupiedSlotsByCourt]);
 
+  const pricingSummary = useMemo(() => {
+    const hourlyRate = venueSettings.hourlyRate || 0;
+    const slotHours = (venueSettings.slotDurationMinutes || 60) / 60;
+    const totalCourtSlots = orderedSelectedCourts.reduce((sum, c, idx) => {
+      const sourceSlots =
+        syncHours && idx > 0
+          ? courtSlotsMap[orderedSelectedCourts[0]] ?? []
+          : courtSlotsMap[c] ?? [];
+      const occupied = occupiedSlotsByCourt[c];
+      const validCount = sourceSlots.filter((s) => !occupied?.has(s)).length;
+      return sum + validCount;
+    }, 0);
+
+    const hoursPerSession = totalCourtSlots * slotHours;
+    const sessionDays =
+      scheduleType === 'membership'
+        ? countMembershipSessionDays(membershipMonth, membershipDays)
+        : 1;
+    const totalHours = hoursPerSession * sessionDays;
+    const grossPerSession = Math.round(hourlyRate * totalHours);
+
+    const rawDisc = hasDiscount
+      ? Number(discountValue.replace(/[^\d]/g, '')) || 0
+      : 0;
+    const clampedDisc =
+      discountType === 'percent' ? Math.min(100, rawDisc) : rawDisc;
+    const activeScope: DiscountScope =
+      scheduleType === 'membership' ? 'per_hour' : discountScope;
+
+    let netHourlyRate = hourlyRate;
+    let perSessionAmount = grossPerSession;
+    let discountAmountPerSession = 0;
+
+    if (hourlyRate > 0 && hasDiscount && clampedDisc > 0) {
+      if (activeScope === 'per_hour') {
+        netHourlyRate = computeNetHourlyRate(
+          hourlyRate,
+          discountType,
+          clampedDisc
+        );
+        perSessionAmount = Math.round(netHourlyRate * totalHours);
+        discountAmountPerSession = Math.max(
+          0,
+          grossPerSession - perSessionAmount
+        );
+      } else {
+        discountAmountPerSession =
+          discountType === 'percent'
+            ? Math.round((grossPerSession * clampedDisc) / 100)
+            : clampedDisc;
+        perSessionAmount = Math.max(
+          0,
+          grossPerSession - discountAmountPerSession
+        );
+      }
+    }
+
+    const dateCount =
+      isMultiRegular && playDates.length > 0 ? playDates.length : 1;
+
+    return {
+      hourlyRate,
+      hoursPerSession,
+      sessionDays,
+      totalHours,
+      grossPerSession,
+      netHourlyRate,
+      discountAmountPerSession,
+      perSessionAmount,
+      dateCount,
+      multiDateGrandTotal: perSessionAmount * dateCount,
+      activeScope,
+    };
+  }, [
+    venueSettings.hourlyRate,
+    venueSettings.slotDurationMinutes,
+    orderedSelectedCourts,
+    syncHours,
+    courtSlotsMap,
+    occupiedSlotsByCourt,
+    scheduleType,
+    membershipMonth,
+    membershipDays,
+    hasDiscount,
+    discountValue,
+    discountType,
+    discountScope,
+    isMultiRegular,
+    playDates.length,
+  ]);
+
+  const applyDiscountPreset = (preset: VenueDiscountPreset) => {
+    setError('');
+    setHasDiscount(true);
+    setDiscountType(preset.type);
+    setDiscountValue(
+      preset.type === 'nominal'
+        ? new Intl.NumberFormat('id-ID').format(preset.value)
+        : String(Math.min(100, preset.value))
+    );
+    if (preset.note?.trim()) {
+      setUseDiscountNote(true);
+      setDiscountNote(preset.note.trim());
+    } else {
+      setUseDiscountNote(false);
+      setDiscountNote('');
+    }
+  };
+
+  const applyDefaultMembershipDiscount = () => {
+    setError('');
+    setDiscountScope('per_hour');
+    if (venueSettings.membershipDiscountValue > 0) {
+      setHasDiscount(true);
+      setDiscountType(venueSettings.membershipDiscountType);
+      setDiscountValue(
+        venueSettings.membershipDiscountType === 'nominal'
+          ? new Intl.NumberFormat('id-ID').format(
+              venueSettings.membershipDiscountValue
+            )
+          : String(Math.min(100, venueSettings.membershipDiscountValue))
+      );
+      setUseDiscountNote(false);
+      setDiscountNote('');
+    }
+  };
+
+  const handleSwitchScheduleType = (nextType: ScheduleType) => {
+    setError('');
+    if (nextType === scheduleType) return;
+    setScheduleType(nextType);
+
+    if (!editingBooking) {
+      if (nextType === 'membership') {
+        setDiscountScope('per_hour');
+        if (venueSettings.membershipDiscountValue > 0) {
+          setHasDiscount(true);
+          setDiscountType(venueSettings.membershipDiscountType);
+          setDiscountValue(
+            venueSettings.membershipDiscountType === 'nominal'
+              ? new Intl.NumberFormat('id-ID').format(
+                  venueSettings.membershipDiscountValue
+                )
+              : String(Math.min(100, venueSettings.membershipDiscountValue))
+          );
+          setUseDiscountNote(false);
+          setDiscountNote('');
+        } else {
+          setHasDiscount(false);
+          setDiscountValue('');
+          setUseDiscountNote(false);
+          setDiscountNote('');
+        }
+      } else if (nextType === 'regular') {
+        setDiscountScope('total');
+        setHasDiscount(false);
+        setDiscountType('nominal');
+        setDiscountValue('');
+        setUseDiscountNote(false);
+        setDiscountNote('');
+      }
+    } else if (nextType === 'membership') {
+      setDiscountScope('per_hour');
+    }
+  };
+
   const toggleCourt = (court: string) => {
     const isCurrentlySelected = selectedCourts.includes(court);
     if (isCurrentlySelected) {
@@ -369,6 +754,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
       selectedCourts: [court],
       scheduleType,
       playDate,
+      playDates: isMultiRegular ? playDates : undefined,
       membershipMonth,
       membershipDays,
       ignoreBookingId: editingBooking?.id,
@@ -541,6 +927,53 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (
+      editingBooking &&
+      editSlotContext &&
+      canPartialReschedule &&
+      editMode === 'reschedule_partial' &&
+      onRescheduleBooking
+    ) {
+      const orderedSource = timeSlotOptions.filter((s) =>
+        rescheduleSourceSlots.includes(s)
+      );
+      if (orderedSource.length === 0) {
+        setError('Pilih minimal 1 jam asal yang hendak di-reschedule.');
+        return;
+      }
+      if (!rescheduleTargetDate) {
+        setError('Tanggal main tujuan wajib dipilih.');
+        return;
+      }
+      if (!rescheduleTargetCourt) {
+        setError('Lapangan tujuan wajib dipilih.');
+        return;
+      }
+      const validTargets = timeSlotOptions.filter(
+        (s) =>
+          rescheduleTargetSlots.includes(s) &&
+          !rescheduleTargetOccupied.has(s)
+      );
+      if (validTargets.length === 0) {
+        setError('Pilih minimal 1 jam pengganti yang tersedia.');
+        return;
+      }
+
+      onRescheduleBooking({
+        originalBookingId: editingBooking.id,
+        sourceDate: editSlotContext.date,
+        sourceCourt: editSlotContext.court,
+        sourceSlots: orderedSource,
+        targetDate: rescheduleTargetDate,
+        targetCourt: rescheduleTargetCourt,
+        targetSlots: validTargets,
+        notes: notes.trim(),
+      });
+      onClose();
+      return;
+    }
+
     if (scheduleType === 'membership') {
       if (!membershipMonth) {
         setError('Bulan membership wajib dipilih.');
@@ -548,6 +981,11 @@ export const EntryModal: React.FC<EntryModalProps> = ({
       }
       if (membershipDays.length === 0) {
         setError('Pilih minimal 1 hari untuk jadwal membership.');
+        return;
+      }
+    } else if (isMultiRegular) {
+      if (playDates.length === 0) {
+        setError('Pilih minimal 1 tanggal main.');
         return;
       }
     } else if (!playDate) {
@@ -600,11 +1038,52 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         ? ''
         : paymentDate.trim() || inputTodayIso;
 
+    let resolvedDiscountType: DiscountType | undefined;
+    let resolvedDiscountValue: number | undefined;
+    let resolvedDiscountScope: DiscountScope | undefined;
+    let resolvedDiscountNote: string | undefined;
+
+    if (scheduleType !== 'internal' && hasDiscount) {
+      const numericDiscount = Number(discountValue.replace(/[^\d]/g, ''));
+      if (!numericDiscount || numericDiscount <= 0) {
+        setError(
+          discountType === 'percent'
+            ? 'Masukkan persentase diskon yang valid (1 - 100%).'
+            : 'Masukkan nominal diskon yang valid.'
+        );
+        return;
+      }
+      if (discountType === 'percent' && numericDiscount > 100) {
+        setError('Persentase diskon maksimal 100%.');
+        return;
+      }
+      if (useDiscountNote && !discountNote.trim()) {
+        setError('Isi keterangan diskon atau pilih Tanpa Keterangan.');
+        return;
+      }
+      resolvedDiscountType = discountType;
+      resolvedDiscountValue = numericDiscount;
+      resolvedDiscountScope =
+        scheduleType === 'membership' ? 'per_hour' : discountScope;
+      resolvedDiscountNote = useDiscountNote ? discountNote.trim() : undefined;
+    }
+
+    const resolvedAmount =
+      scheduleType === 'internal'
+        ? 0
+        : venueSettings.hourlyRate > 0
+          ? pricingSummary.perSessionAmount
+          : (editingBooking?.amount ?? 0);
+
     onSaveBooking(
       {
         scheduleType,
         playDate:
-          scheduleType === 'membership' ? `${membershipMonth}-01` : playDate,
+          scheduleType === 'membership'
+            ? `${membershipMonth}-01`
+            : isMultiRegular
+              ? playDates[0]
+              : playDate,
         membershipMonth:
           scheduleType === 'membership' ? membershipMonth : undefined,
         membershipDays:
@@ -616,16 +1095,21 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         courtTimeSlots: finalCourtTimeSlots,
         paymentMethod,
         paymentDate: resolvedPaymentDate,
-        amount: editingBooking?.amount ?? 0,
+        discountType: resolvedDiscountType,
+        discountValue: resolvedDiscountValue,
+        discountScope: resolvedDiscountScope,
+        discountNote: resolvedDiscountNote,
+        amount: resolvedAmount,
         notes: notes.trim(),
       },
-      editingBooking?.id
+      editingBooking?.id,
+      isMultiRegular ? playDates : undefined
     );
     onClose();
   };
 
   const inputBaseClass =
-    'w-full px-3.5 py-2.5 rounded-xl text-sm bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--spil-accent)] transition-colors';
+    'w-full px-3.5 py-2.5 rounded-xl text-sm bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--spil-accent)] transition-colors';
 
   const activeCourt =
     orderedSelectedCourts[activeCourtIndex] ?? orderedSelectedCourts[0] ?? null;
@@ -649,10 +1133,10 @@ export const EntryModal: React.FC<EntryModalProps> = ({
               aria-disabled={isDisabled}
               className={`min-h-[44px] flex items-center justify-center text-center px-2.5 py-2.5 rounded-xl border text-xs font-mono-tabular transition-colors select-none whitespace-nowrap ${
                 isDisabled
-                  ? 'bg-slate-900/[0.06] dark:bg-slate-950/30 border-slate-900/5 dark:border-white/5 text-slate-400 dark:text-slate-600 line-through opacity-50 cursor-not-allowed'
+                  ? 'bg-white/70 dark:bg-slate-950/30 border-slate-900/5 dark:border-white/5 text-slate-400 dark:text-slate-600 line-through opacity-50 cursor-not-allowed'
                   : checked
                     ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)] font-semibold cursor-pointer'
-                    : 'bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border-slate-900/10 dark:border-white/12 text-slate-700 dark:text-slate-300 hover:border-[var(--spil-accent)] cursor-pointer'
+                    : 'bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border-slate-900/10 dark:border-white/12 text-slate-700 dark:text-slate-300 hover:border-[var(--spil-accent)] cursor-pointer'
               }`}
             >
               <input
@@ -733,18 +1217,241 @@ export const EntryModal: React.FC<EntryModalProps> = ({
               onSubmit={handleSubmit}
               className="p-6 space-y-5 overflow-y-auto overscroll-contain flex-1"
             >
+              {/* Mode Switcher when editing a multi-hour / multi-court / membership booking from Schedule */}
+              {editingBooking && canPartialReschedule && editSlotContext && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/10 dark:border-white/10">
+                    {(
+                      [
+                        { id: 'reschedule_partial', label: 'Reschedule Per Jam' },
+                        { id: 'edit_full', label: 'Ubah Semua Jadwal' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = editMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setError('');
+                            setEditMode(opt.id);
+                          }}
+                          className={`relative py-2 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'text-[var(--spil-accent-fg)] font-semibold'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="modal-edit-mode-pill"
+                              transition={{
+                                type: 'spring',
+                                stiffness: 420,
+                                damping: 32,
+                              }}
+                              className="absolute inset-0 rounded-lg bg-[var(--spil-accent)] shadow-sm"
+                            />
+                          )}
+                          <span className="relative z-10">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <AnimatePresence>
+                {error && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    className="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs font-medium text-rose-700 dark:text-rose-300"
+                  >
+                    {error}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {editingBooking &&
+              canPartialReschedule &&
+              editSlotContext &&
+              editMode === 'reschedule_partial' ? (
+                <div className="space-y-5">
+                  {/* Ringkasan Pemesanan Asal + Pilih Jam yang Dipindahkan (1 jam / 2 jam) */}
+                  <div className="p-4 rounded-2xl bg-white/75 dark:bg-slate-950/45 border border-slate-900/10 dark:border-white/10 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                          {editingBooking.clubName.trim()
+                            ? `${editingBooking.clubName.trim()} - ${editingBooking.bookerName}`
+                            : editingBooking.bookerName}
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                          Jadwal asal: {formatTanggalPendek(editSlotContext.date)} ·{' '}
+                          {editSlotContext.court}
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-mono-tabular font-semibold text-[var(--spil-accent-text)]">
+                        {rescheduleSourceSlots.length} jam dipilih
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-2">
+                        Pilih jam yang akan di-reschedule (bisa 1 jam atau lebih):
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {sourceContextSlots.map((slot) => {
+                          const checked = rescheduleSourceSlots.includes(slot);
+                          return (
+                            <label
+                              key={slot}
+                              className={`flex items-center justify-center text-center px-2.5 py-2 rounded-xl border text-xs font-mono-tabular transition-colors cursor-pointer select-none whitespace-nowrap ${
+                                checked
+                                  ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)] font-semibold'
+                                  : 'bg-white/85 dark:bg-slate-950/60 border-slate-900/10 dark:border-white/12 text-slate-700 dark:text-slate-300 hover:border-[var(--spil-accent)]'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  setError('');
+                                  setRescheduleSourceSlots((prev) =>
+                                    prev.includes(slot)
+                                      ? prev.filter((s) => s !== slot)
+                                      : timeSlotOptions.filter(
+                                          (opt) =>
+                                            opt === slot || prev.includes(opt)
+                                        )
+                                  );
+                                }}
+                                className="sr-only"
+                              />
+                              <span>{slot}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Tanggal Main Tujuan */}
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Tanggal Pengganti
+                    </label>
+                    <GlassDatePicker
+                      value={rescheduleTargetDate}
+                      onChange={setRescheduleTargetDate}
+                      ariaLabel="Pilih tanggal pengganti"
+                      align="left"
+                    />
+                  </div>
+
+                  {/* Lapangan Tujuan */}
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
+                      Lapangan Tujuan
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {courtOptions.map((court) => {
+                        const active = rescheduleTargetCourt === court;
+                        return (
+                          <button
+                            key={court}
+                            type="button"
+                            onClick={() => {
+                              setError('');
+                              setRescheduleTargetCourt(court);
+                            }}
+                            className={`px-2.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer truncate ${
+                              active
+                                ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)] font-semibold'
+                                : 'bg-white/90 dark:bg-slate-950/60 border-slate-900/10 dark:border-white/12 text-slate-700 dark:text-slate-300 hover:border-[var(--spil-accent)]'
+                            }`}
+                          >
+                            {court}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Jam Pengganti */}
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Jam Pengganti ({rescheduleTargetCourt})
+                      </label>
+                      <span className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                        Terpilih: {rescheduleTargetSlots.length} jam (asal:{' '}
+                        {rescheduleSourceSlots.length} jam)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {timeSlotOptions.map((slot) => {
+                        const conflictReason =
+                          rescheduleTargetOccupied.get(slot);
+                        const isDisabled = Boolean(conflictReason);
+                        const checked =
+                          !isDisabled && rescheduleTargetSlots.includes(slot);
+                        return (
+                          <label
+                            key={slot}
+                            title={conflictReason}
+                            aria-disabled={isDisabled}
+                            className={`min-h-[44px] flex items-center justify-center text-center px-2.5 py-2.5 rounded-xl border text-xs font-mono-tabular transition-colors select-none whitespace-nowrap ${
+                              isDisabled
+                                ? 'bg-white/70 dark:bg-slate-950/30 border-slate-900/5 dark:border-white/5 text-slate-400 dark:text-slate-600 line-through opacity-50 cursor-not-allowed'
+                                : checked
+                                  ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)] font-semibold cursor-pointer'
+                                  : 'bg-white/90 dark:bg-slate-950/60 border-slate-900/10 dark:border-white/12 text-slate-700 dark:text-slate-300 hover:border-[var(--spil-accent)] cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={isDisabled}
+                              onChange={() => {
+                                setError('');
+                                setRescheduleTargetSlots((prev) =>
+                                  prev.includes(slot)
+                                    ? prev.filter((s) => s !== slot)
+                                    : timeSlotOptions.filter(
+                                        (opt) =>
+                                          opt === slot || prev.includes(opt)
+                                      )
+                                );
+                              }}
+                              className="sr-only"
+                            />
+                            <span>{slot}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {rescheduleTargetOccupied.size > 0 && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                        Jam yang dicoret sudah terisi pada {rescheduleTargetCourt}.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <>
               {/* 3-Tab Switcher: Regular | Membership | Internal */}
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/10 dark:border-white/10">
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/10 dark:border-white/10">
                 {SCHEDULE_TABS.map((tab) => {
                   const active = scheduleType === tab.id;
                   return (
                     <button
                       key={tab.id}
                       type="button"
-                      onClick={() => {
-                        setError('');
-                        setScheduleType(tab.id);
-                      }}
+                      onClick={() => handleSwitchScheduleType(tab.id)}
                       className={`relative py-2.5 px-2 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                         active
                           ? 'text-[var(--spil-accent-fg)] font-semibold'
@@ -767,20 +1474,6 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                   );
                 })}
               </div>
-
-              <AnimatePresence>
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -4, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                    className="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs font-medium text-rose-700 dark:text-rose-300"
-                  >
-                    {error}
-                  </motion.div>
-                )}
-              </AnimatePresence>
 
               {/* Tanggal Main (Regular/Internal) vs Bulan + Hari Dropdown (Membership) */}
               <AnimatePresence mode="wait" initial={false}>
@@ -816,6 +1509,34 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                       />
                     </div>
                   </motion.div>
+                ) : isMultiRegular ? (
+                  <motion.div
+                    key="multi-date-row"
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Tanggal Main
+                      </label>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Bisa pilih beberapa tanggal rutin
+                      </span>
+                    </div>
+                    <GlassMultiDatePicker
+                      values={playDates}
+                      onChange={(nextDates) => {
+                        setPlayDates(nextDates);
+                        if (nextDates[0]) {
+                          setPlayDate(nextDates[0]);
+                        }
+                      }}
+                      ariaLabel="Pilih satu atau beberapa tanggal main"
+                      align="left"
+                    />
+                  </motion.div>
                 ) : (
                   <motion.div
                     key="single-date-row"
@@ -829,7 +1550,10 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                     </label>
                     <GlassDatePicker
                       value={playDate}
-                      onChange={setPlayDate}
+                      onChange={(nextDate) => {
+                        setPlayDate(nextDate);
+                        setPlayDates(nextDate ? [nextDate] : []);
+                      }}
                       ariaLabel="Pilih tanggal main"
                       align="left"
                     />
@@ -889,7 +1613,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                         className={`flex items-center justify-center text-center px-2.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer select-none ${
                           checked
                             ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)] font-semibold'
-                            : 'bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border-slate-900/10 dark:border-white/12 text-slate-700 dark:text-slate-300 hover:border-[var(--spil-accent)]'
+                            : 'bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border-slate-900/10 dark:border-white/12 text-slate-700 dark:text-slate-300 hover:border-[var(--spil-accent)]'
                         }`}
                       >
                         <input
@@ -933,7 +1657,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                       className="overflow-hidden"
                     >
-                      <div className="p-3 rounded-2xl bg-slate-900/[0.08] dark:bg-slate-950/40 border border-slate-900/10 dark:border-white/10 space-y-2.5 mb-1">
+                      <div className="p-3 rounded-2xl bg-white/75 dark:bg-slate-950/40 border border-slate-900/10 dark:border-white/10 space-y-2.5 mb-1">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="text-[11px] text-slate-600 dark:text-slate-300">
                             Sedang memilih jam:{' '}
@@ -954,7 +1678,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                             className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
                               syncHours
                                 ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)]'
-                                : 'bg-slate-900/[0.12] dark:bg-slate-950/60 border-slate-900/12 dark:border-white/14 text-slate-600 dark:text-slate-300 hover:border-[var(--spil-accent)]'
+                                : 'bg-white/85 dark:bg-slate-950/60 border-slate-900/12 dark:border-white/14 text-slate-600 dark:text-slate-300 hover:border-[var(--spil-accent)]'
                             }`}
                           >
                             <span
@@ -1004,7 +1728,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                                   className={`relative px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                                     isCurrent
                                       ? 'text-[var(--spil-accent-fg)] font-semibold'
-                                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-900/[0.08] dark:bg-white/5'
+                                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-white/75 dark:bg-white/5'
                                   }`}
                                 >
                                   {isCurrent && (
@@ -1125,7 +1849,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -6 }}
                     transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                    className="p-4 rounded-2xl bg-slate-900/[0.08] dark:bg-slate-950/40 border border-slate-900/10 dark:border-white/10 space-y-4"
+                    className="p-4 rounded-2xl bg-white/75 dark:bg-slate-950/40 border border-slate-900/10 dark:border-white/10 space-y-4"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="font-display text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
@@ -1150,7 +1874,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                               className={`flex-1 min-w-fit py-2.5 px-3.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
                                 paymentMethod === m
                                   ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)] font-semibold'
-                                  : 'bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border-slate-900/10 dark:border-white/12 text-slate-600 dark:text-slate-300 hover:border-[var(--spil-accent)]'
+                                  : 'bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border-slate-900/10 dark:border-white/12 text-slate-600 dark:text-slate-300 hover:border-[var(--spil-accent)]'
                               }`}
                             >
                               {m}
@@ -1173,6 +1897,389 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                         />
                       </div>
                     </div>
+
+                    {/* Bagian Diskon */}
+                    <div className="pt-3.5 border-t border-slate-900/10 dark:border-white/10 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                            Diskon
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {scheduleType === 'membership'
+                              ? 'Potongan langsung memangkas harga sewa per jam untuk jadwal Membership'
+                              : 'Potongan harga umum, per jam, atau khusus pemesan tertentu'}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={hasDiscount}
+                          onClick={() => {
+                            setError('');
+                            setHasDiscount((prev) => !prev);
+                          }}
+                          className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            hasDiscount
+                              ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)]'
+                              : 'bg-white/85 dark:bg-slate-950/60 border-slate-900/12 dark:border-white/14 text-slate-600 dark:text-slate-300 hover:border-[var(--spil-accent)]'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`w-6 h-3.5 rounded-full p-0.5 flex items-center transition-colors ${
+                              hasDiscount
+                                ? 'bg-[var(--spil-accent)] justify-end'
+                                : 'bg-slate-400/50 dark:bg-slate-600 justify-start'
+                            }`}
+                          >
+                            <span className="w-2.5 h-2.5 rounded-full bg-white shadow-sm" />
+                          </span>
+                          <span>{hasDiscount ? 'Aktif' : 'Tidak Ada'}</span>
+                        </button>
+                      </div>
+
+                      <AnimatePresence initial={false}>
+                        {hasDiscount && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: 'auto' }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{
+                              duration: 0.18,
+                              ease: [0.16, 1, 0.3, 1],
+                            }}
+                            className="overflow-hidden"
+                          >
+                            <div className="space-y-3 pt-1">
+                              {/* Preset Diskon dari Pengaturan Venue */}
+                              {(venueSettings.discountPresets.length > 0 ||
+                                (scheduleType === 'membership' &&
+                                  venueSettings.membershipDiscountValue > 0)) && (
+                                <div className="space-y-1.5">
+                                  <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                    Preset Diskon Venue
+                                  </span>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {scheduleType === 'membership' &&
+                                      venueSettings.membershipDiscountValue >
+                                        0 && (
+                                        <button
+                                          type="button"
+                                          onClick={
+                                            applyDefaultMembershipDiscount
+                                          }
+                                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-500/15 border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/25 transition-colors cursor-pointer whitespace-nowrap"
+                                        >
+                                          Default Member ·{' '}
+                                          {venueSettings.membershipDiscountType ===
+                                          'percent'
+                                            ? `${venueSettings.membershipDiscountValue}%`
+                                            : formatRupiah(
+                                                venueSettings.membershipDiscountValue
+                                              )}
+                                          /jam
+                                        </button>
+                                      )}
+                                    {venueSettings.discountPresets.map(
+                                      (preset) => {
+                                        const valLabel =
+                                          preset.type === 'percent'
+                                            ? `${preset.value}%`
+                                            : formatRupiah(preset.value);
+                                        return (
+                                          <button
+                                            key={preset.id}
+                                            type="button"
+                                            onClick={() =>
+                                              applyDiscountPreset(preset)
+                                            }
+                                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/80 dark:bg-slate-950/60 border border-slate-900/12 dark:border-white/14 text-slate-700 dark:text-slate-200 hover:border-[var(--spil-accent)] hover:text-[var(--spil-accent-text)] transition-colors cursor-pointer whitespace-nowrap"
+                                          >
+                                            {preset.label} ({valLabel})
+                                          </button>
+                                        );
+                                      }
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Hitungan Diskon: Per Jam (Membership wajib, Regular opsional) */}
+                              {scheduleType === 'membership' ? (
+                                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px]">
+                                  <span className="font-medium text-amber-900 dark:text-amber-200">
+                                    Hitungan Membership: Memangkas harga per jam
+                                  </span>
+                                  {pricingSummary.hourlyRate > 0 && (
+                                    <span className="font-mono-tabular font-semibold text-amber-800 dark:text-amber-300">
+                                      {formatRupiah(pricingSummary.hourlyRate)}{' '}
+                                      →{' '}
+                                      {formatRupiah(
+                                        pricingSummary.netHourlyRate
+                                      )}
+                                      /jam
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                                    Hitungan Diskon
+                                  </span>
+                                  <div className="inline-flex p-1 rounded-xl bg-white/90 dark:bg-slate-950/60 border border-slate-900/10 dark:border-white/10">
+                                    {(
+                                      [
+                                        { id: 'total', label: 'Potong Total' },
+                                        {
+                                          id: 'per_hour',
+                                          label: 'Potong / Jam',
+                                        },
+                                      ] as const
+                                    ).map((opt) => {
+                                      const active = discountScope === opt.id;
+                                      return (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          onClick={() =>
+                                            setDiscountScope(opt.id)
+                                          }
+                                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                            active
+                                              ? 'bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] font-semibold'
+                                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                                          }`}
+                                        >
+                                          {opt.label}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                                    Besar Diskon
+                                    {pricingSummary.activeScope === 'per_hour'
+                                      ? ' (per Jam)'
+                                      : ''}
+                                  </label>
+                                  <div className="flex items-center gap-2">
+                                    <div className="inline-flex p-1 rounded-xl bg-white/90 dark:bg-slate-950/60 border border-slate-900/10 dark:border-white/10 shrink-0">
+                                      {(['nominal', 'percent'] as const).map(
+                                        (kind) => {
+                                          const active = discountType === kind;
+                                          return (
+                                            <button
+                                              key={kind}
+                                              type="button"
+                                              onClick={() => {
+                                                setDiscountType(kind);
+                                                setDiscountValue('');
+                                              }}
+                                              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                                                active
+                                                  ? 'bg-[var(--spil-accent)] text-[var(--spil-accent-fg)]'
+                                                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                                              }`}
+                                            >
+                                              {kind === 'nominal' ? 'Rp' : '%'}
+                                            </button>
+                                          );
+                                        }
+                                      )}
+                                    </div>
+
+                                    <div className="relative flex-1 min-w-0">
+                                      {discountType === 'nominal' && (
+                                        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                          Rp
+                                        </span>
+                                      )}
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={discountValue}
+                                        onChange={(e) => {
+                                          const digits = e.target.value.replace(
+                                            /[^\d]/g,
+                                            ''
+                                          );
+                                          if (!digits) {
+                                            setDiscountValue('');
+                                            return;
+                                          }
+                                          const num = Number(digits);
+                                          if (discountType === 'percent') {
+                                            setDiscountValue(
+                                              String(Math.min(100, num))
+                                            );
+                                          } else {
+                                            setDiscountValue(
+                                              new Intl.NumberFormat(
+                                                'id-ID'
+                                              ).format(num)
+                                            );
+                                          }
+                                        }}
+                                        placeholder={
+                                          discountType === 'percent'
+                                            ? 'Contoh: 10'
+                                            : 'Contoh: 25.000'
+                                        }
+                                        className={`${inputBaseClass} font-mono-tabular ${
+                                          discountType === 'nominal'
+                                            ? 'pl-9 pr-3.5'
+                                            : 'pl-3.5 pr-9'
+                                        }`}
+                                      />
+                                      {discountType === 'percent' && (
+                                        <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                          %
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div>
+                                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                                    Keterangan Diskon
+                                  </label>
+                                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-white/90 dark:bg-slate-950/60 border border-slate-900/10 dark:border-white/10">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setUseDiscountNote(false);
+                                      }}
+                                      className={`py-1.5 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                        !useDiscountNote
+                                          ? 'bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] font-semibold'
+                                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                                      }`}
+                                    >
+                                      Tanpa Keterangan
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setUseDiscountNote(true);
+                                      }}
+                                      className={`py-1.5 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                        useDiscountNote
+                                          ? 'bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] font-semibold'
+                                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                                      }`}
+                                    >
+                                      Pakai Keterangan
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {useDiscountNote ? (
+                                <div>
+                                  <input
+                                    type="text"
+                                    value={discountNote}
+                                    onChange={(e) =>
+                                      setDiscountNote(e.target.value)
+                                    }
+                                    placeholder="Contoh: Khusus member lama / Diskon kenalan"
+                                    className={inputBaseClass}
+                                  />
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  Berlaku umum tanpa keterangan khusus pemesan.
+                                </p>
+                              )}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    {/* Ringkasan Tarif & Total Otomatis */}
+                    {pricingSummary.hourlyRate > 0 && (
+                      <div className="pt-3.5 border-t border-slate-900/10 dark:border-white/10">
+                        <div className="px-3.5 py-3 rounded-xl bg-white/75 dark:bg-slate-950/55 border border-slate-900/10 dark:border-white/10 space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                            <span>Tarif per jam</span>
+                            <span className="font-mono-tabular font-semibold text-slate-900 dark:text-slate-100">
+                              {pricingSummary.activeScope === 'per_hour' &&
+                              pricingSummary.netHourlyRate <
+                                pricingSummary.hourlyRate ? (
+                                <>
+                                  <span className="line-through text-slate-400 dark:text-slate-500 mr-1.5 font-normal">
+                                    {formatRupiah(pricingSummary.hourlyRate)}
+                                  </span>
+                                  <span className="text-emerald-700 dark:text-emerald-300">
+                                    {formatRupiah(pricingSummary.netHourlyRate)}
+                                    /jam
+                                  </span>
+                                </>
+                              ) : (
+                                `${formatRupiah(pricingSummary.hourlyRate)}/jam`
+                              )}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                            <span>
+                              {scheduleType === 'membership'
+                                ? 'Total jam bulan ini'
+                                : 'Durasi terhitung'}
+                            </span>
+                            <span className="font-mono-tabular text-slate-800 dark:text-slate-200">
+                              {scheduleType === 'membership'
+                                ? `${Number.isInteger(pricingSummary.hoursPerSession) ? pricingSummary.hoursPerSession : pricingSummary.hoursPerSession.toFixed(1).replace('.', ',')} jam × ${pricingSummary.sessionDays} hari = ${Number.isInteger(pricingSummary.totalHours) ? pricingSummary.totalHours : pricingSummary.totalHours.toFixed(1).replace('.', ',')} jam`
+                                : `${Number.isInteger(pricingSummary.totalHours) ? pricingSummary.totalHours : pricingSummary.totalHours.toFixed(1).replace('.', ',')} jam`}
+                            </span>
+                          </div>
+
+                          {pricingSummary.discountAmountPerSession > 0 && (
+                            <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-300">
+                              <span>
+                                Total potongan
+                                {pricingSummary.activeScope === 'per_hour'
+                                  ? ' (harga per jam)'
+                                  : ''}
+                              </span>
+                              <span className="font-mono-tabular font-semibold">
+                                -{formatRupiah(pricingSummary.discountAmountPerSession)}
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="pt-1.5 border-t border-slate-900/10 dark:border-white/10 flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {isMultiRegular && pricingSummary.dateCount > 1
+                                ? 'Tarif per Tanggal'
+                                : 'Estimasi Total'}
+                            </span>
+                            <span className="font-mono-tabular text-sm font-bold text-[var(--spil-accent-text)]">
+                              {formatRupiah(pricingSummary.perSessionAmount)}
+                            </span>
+                          </div>
+
+                          {isMultiRegular && pricingSummary.dateCount > 1 && (
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                              <span>
+                                Total {pricingSummary.dateCount} tanggal terpilih
+                              </span>
+                              <span className="font-mono-tabular font-semibold text-slate-900 dark:text-white">
+                                {formatRupiah(pricingSummary.multiDateGrandTotal)}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </motion.div>
                 ) : (
                   <motion.div
@@ -1181,7 +2288,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -6 }}
                     transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                    className="px-4 py-3 rounded-2xl bg-slate-900/[0.08] dark:bg-slate-950/40 border border-slate-900/10 dark:border-white/10 text-xs text-slate-600 dark:text-slate-400"
+                    className="px-4 py-3 rounded-2xl bg-white/75 dark:bg-slate-950/40 border border-slate-900/10 dark:border-white/10 text-xs text-slate-600 dark:text-slate-400"
                   >
                     Jadwal kategori{' '}
                     <span className="font-semibold text-slate-800 dark:text-slate-200">
@@ -1191,6 +2298,9 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                   </motion.div>
                 )}
               </AnimatePresence>
+
+                </>
+              )}
 
               {/* Catatan Opsional */}
               <div>
@@ -1222,7 +2332,13 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-[var(--spil-accent)] hover:opacity-95 text-[var(--spil-accent-fg)] transition-opacity cursor-pointer whitespace-nowrap"
                 >
                   <IoCheckmarkOutline className="w-4 h-4" />
-                  {editingBooking ? 'Simpan Perubahan' : 'Simpan Jadwal'}
+                  {editingBooking
+                    ? canPartialReschedule && editMode === 'reschedule_partial'
+                      ? 'Simpan Reschedule'
+                      : 'Simpan Perubahan'
+                    : isMultiRegular && playDates.length > 1
+                      ? `Simpan ${playDates.length} Jadwal`
+                      : 'Simpan Jadwal'}
                 </motion.button>
               </div>
             </form>

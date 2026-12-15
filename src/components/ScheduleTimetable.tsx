@@ -1,10 +1,17 @@
 import React, { useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ScheduleBooking, VenueSettings } from '../types/spil';
+import { IoShield } from 'react-icons/io5';
+import {
+  ScheduleBooking,
+  ScheduleSlotContext,
+  VenueSettings,
+} from '../types/spil';
 import {
   buildVenueCourtNames,
   doTimeSlotsOverlap,
+  formatBookingDiscount,
   generateOperationalTimeSlots,
+  getBookingActiveSlotsForDateCourt,
   getIndonesianWeekday,
 } from '../utils/format';
 
@@ -12,7 +19,10 @@ interface ScheduleTimetableProps {
   selectedIso: string;
   bookings: ScheduleBooking[];
   venueSettings: VenueSettings;
-  onEditBooking?: (booking: ScheduleBooking) => void;
+  onEditBooking?: (
+    booking: ScheduleBooking,
+    slotContext?: ScheduleSlotContext
+  ) => void;
   onQuickBook?: (playDate: string, court: string, timeSlot: string) => void;
 }
 
@@ -37,32 +47,33 @@ function getBookingSpanRangeLabel(slots: string[]): string {
   return slots[0];
 }
 
-function getBookingCardClasses(booking: ScheduleBooking): string {
-  switch (booking.scheduleType) {
-    case 'membership':
-      return 'bg-emerald-500/16 dark:bg-emerald-500/18 border border-emerald-500/40 border-l-[3px] border-l-emerald-500 hover:bg-emerald-500/24';
-    case 'internal':
-      return 'bg-amber-500/16 dark:bg-amber-500/18 border border-amber-500/40 border-l-[3px] border-l-amber-500 hover:bg-amber-500/24';
-    default:
-      return 'bg-[var(--spil-accent-soft)] border border-[var(--spil-accent)]/45 border-l-[3px] border-l-[var(--spil-accent)] hover:brightness-105';
-  }
+interface BookingCardTheme {
+  card: string;
+  title: string;
+  subtext: string;
 }
 
-function getCategoryShortLabel(booking: ScheduleBooking): string {
-  if (booking.scheduleType === 'membership') return 'Member';
-  if (booking.scheduleType === 'internal') return 'Internal';
-  return 'Regular';
-}
-
-function getCategoryBadgeClasses(booking: ScheduleBooking): string {
-  switch (booking.scheduleType) {
-    case 'membership':
-      return 'text-emerald-700 dark:text-emerald-300';
-    case 'internal':
-      return 'text-amber-700 dark:text-amber-300';
-    default:
-      return 'text-[var(--spil-accent-text)]';
+function getBookingCardTheme(booking: ScheduleBooking): BookingCardTheme {
+  if (booking.scheduleType === 'internal') {
+    return {
+      card: 'bg-amber-100/85 dark:bg-amber-950/65 border border-amber-500/45 dark:border-amber-500/35 border-l-[3px] border-l-amber-600 dark:border-l-amber-400 hover:bg-amber-100 dark:hover:bg-amber-950/80',
+      title: 'text-amber-950 dark:text-amber-50',
+      subtext: 'text-amber-900/80 dark:text-amber-200/85',
+    };
   }
+  const method = booking.paymentMethod.trim().toLowerCase();
+  if (method.includes('ayo') || method.includes('online')) {
+    return {
+      card: 'bg-emerald-100/85 dark:bg-emerald-950/70 border border-emerald-500/40 dark:border-emerald-500/35 border-l-[3px] border-l-emerald-600 dark:border-l-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/85',
+      title: 'text-emerald-950 dark:text-emerald-50',
+      subtext: 'text-emerald-900/80 dark:text-emerald-200/85',
+    };
+  }
+  return {
+    card: 'bg-slate-200/85 dark:bg-slate-800/75 border border-slate-400/55 dark:border-slate-500/40 border-l-[3px] border-l-slate-600 dark:border-l-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800/90',
+    title: 'text-slate-900 dark:text-slate-100',
+    subtext: 'text-slate-700 dark:text-slate-300',
+  };
 }
 
 export const ScheduleTimetable: React.FC<ScheduleTimetableProps> = ({
@@ -101,64 +112,51 @@ export const ScheduleTimetable: React.FC<ScheduleTimetableProps> = ({
     const items: MergedCellItem[] = [];
 
     courts.forEach((court, courtIdx) => {
-      // Find matching booking per row index
-      const rowBookings: (ScheduleBooking | null)[] = timeSlots.map((slot) => {
+      // Find matching booking per individual 1-hour slot (no multi-hour vertical merge)
+      timeSlots.forEach((slot, rowIdx) => {
+        let matchedBooking: ScheduleBooking | null = null;
         for (const booking of bookingsForDate) {
           if (!booking.courts.includes(court)) continue;
-          const bookedSlots =
-            booking.courtTimeSlots?.[court] ?? booking.timeSlots;
+          const bookedSlots = getBookingActiveSlotsForDateCourt(
+            booking,
+            selectedIso,
+            court
+          );
           if (bookedSlots.some((s) => doTimeSlotsOverlap(slot, s))) {
-            return booking;
+            matchedBooking = booking;
+            break;
           }
         }
-        return null;
-      });
 
-      let rowIdx = 0;
-      while (rowIdx < timeSlots.length) {
-        const currentBooking = rowBookings[rowIdx];
-        if (!currentBooking) {
+        if (!matchedBooking) {
           items.push({
-            key: `empty-${court}-${timeSlots[rowIdx]}`,
+            key: `empty-${court}-${slot}`,
             courtIdx,
             startRowIdx: rowIdx,
             span: 1,
             booking: null,
-            timeRangeLabel: timeSlots[rowIdx],
-            slotLabel: timeSlots[rowIdx],
+            timeRangeLabel: slot,
+            slotLabel: slot,
           });
-          rowIdx += 1;
-          continue;
+        } else {
+          items.push({
+            key: `booked-${court}-${matchedBooking.id}-${slot}`,
+            courtIdx,
+            startRowIdx: rowIdx,
+            span: 1,
+            booking: matchedBooking,
+            timeRangeLabel: slot,
+            slotLabel: slot,
+          });
         }
-
-        let span = 1;
-        while (
-          rowIdx + span < timeSlots.length &&
-          rowBookings[rowIdx + span]?.id === currentBooking.id
-        ) {
-          span += 1;
-        }
-
-        const spannedSlots = timeSlots.slice(rowIdx, rowIdx + span);
-        items.push({
-          key: `booked-${court}-${currentBooking.id}-${rowIdx}`,
-          courtIdx,
-          startRowIdx: rowIdx,
-          span,
-          booking: currentBooking,
-          timeRangeLabel: getBookingSpanRangeLabel(spannedSlots),
-          slotLabel: timeSlots[rowIdx],
-        });
-
-        rowIdx += span;
-      }
+      });
     });
 
     return items;
-  }, [courts, timeSlots, bookingsForDate]);
+  }, [courts, timeSlots, bookingsForDate, selectedIso]);
 
-  const gridTemplateColumns = `minmax(64px, 74px) repeat(${courts.length}, minmax(138px, 1fr))`;
-  const gridTemplateRows = `42px repeat(${timeSlots.length}, minmax(56px, 1fr))`;
+  const gridTemplateColumns = `minmax(64px, 74px) repeat(${courts.length}, minmax(144px, 1fr))`;
+  const gridTemplateRows = `42px repeat(${timeSlots.length}, minmax(66px, 1fr))`;
 
   return (
     <section
@@ -275,6 +273,18 @@ export const ScheduleTimetable: React.FC<ScheduleTimetableProps> = ({
 
               const booking = cell.booking;
               const clubText = booking.clubName.trim();
+              const cardTheme = getBookingCardTheme(booking);
+              const discText =
+                booking.scheduleType !== 'internal'
+                  ? formatBookingDiscount(
+                      booking.discountType,
+                      booking.discountValue,
+                      booking.discountScope
+                    )
+                  : '';
+              const discTooltip = discText
+                ? ` · Diskon ${discText}${booking.discountNote?.trim() ? ` (${booking.discountNote.trim()})` : ''}`
+                : '';
 
               return (
                 <div
@@ -287,34 +297,43 @@ export const ScheduleTimetable: React.FC<ScheduleTimetableProps> = ({
                 >
                   <button
                     type="button"
-                    onClick={() => onEditBooking?.(booking)}
-                    title={`${booking.bookerName}${clubText ? ` · ${clubText}` : ''} (${cell.timeRangeLabel})`}
-                    className={`w-full h-full rounded-xl px-2.5 py-1 text-left flex flex-col justify-between overflow-hidden transition-all active:scale-[0.98] cursor-pointer ${getBookingCardClasses(
-                      booking
-                    )}`}
+                    onClick={() =>
+                      onEditBooking?.(booking, {
+                        date: selectedIso,
+                        court: courtName,
+                        timeSlot: cell.slotLabel,
+                      })
+                    }
+                    title={`${booking.bookerName}${clubText ? ` · ${clubText}` : ''} (${cell.timeRangeLabel})${discTooltip}`}
+                    className={`w-full h-full rounded-xl px-2.5 py-1.5 text-left flex flex-col justify-between overflow-hidden transition-all active:scale-[0.98] cursor-pointer ${cardTheme.card}`}
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 dark:text-white truncate leading-snug">
+                      <div
+                        className={`text-xs sm:text-[13px] font-semibold truncate leading-tight ${cardTheme.title}`}
+                      >
                         {booking.bookerName}
                       </div>
                       {clubText ? (
-                        <div className="text-[10px] text-slate-700 dark:text-slate-300 truncate leading-tight mt-0.5">
+                        <div
+                          className={`text-[11px] truncate leading-tight mt-0.5 ${cardTheme.subtext}`}
+                        >
                           {clubText}
                         </div>
                       ) : null}
                     </div>
 
                     <div className="flex items-center justify-between gap-1.5 min-w-0 mt-0.5">
-                      <span className="text-[10px] font-mono-tabular text-slate-600 dark:text-slate-300 truncate">
+                      <span
+                        className={`text-[11px] font-mono-tabular leading-tight truncate ${cardTheme.subtext}`}
+                      >
                         {cell.timeRangeLabel}
                       </span>
-                      <span
-                        className={`text-[9px] font-semibold uppercase tracking-wide shrink-0 ${getCategoryBadgeClasses(
-                          booking
-                        )}`}
-                      >
-                        {getCategoryShortLabel(booking)}
-                      </span>
+                      {booking.scheduleType === 'membership' && (
+                        <IoShield
+                          aria-label="Membership"
+                          className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0 drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]"
+                        />
+                      )}
                     </div>
                   </button>
                 </div>

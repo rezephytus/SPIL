@@ -1,4 +1,6 @@
 import {
+  DiscountScope,
+  DiscountType,
   ScheduleBooking,
   ScheduleType,
   SpilEntry,
@@ -9,6 +11,55 @@ export function formatRupiah(amount: number): string {
   const abs = Math.abs(Math.round(amount));
   const formatted = new Intl.NumberFormat('id-ID').format(abs);
   return amount < 0 ? `-Rp ${formatted}` : `Rp ${formatted}`;
+}
+
+export function formatBookingDiscount(
+  discountType?: DiscountType,
+  discountValue?: number,
+  discountScope?: DiscountScope
+): string {
+  if (!discountValue || discountValue <= 0) return '';
+  const base =
+    discountType === 'percent'
+      ? `${discountValue}%`
+      : formatRupiah(discountValue);
+  return discountScope === 'per_hour' ? `${base}/jam` : base;
+}
+
+export function computeNetHourlyRate(
+  hourlyRate: number,
+  discountType?: DiscountType,
+  discountValue?: number
+): number {
+  if (hourlyRate <= 0) return 0;
+  if (!discountValue || discountValue <= 0) return hourlyRate;
+  if (discountType === 'percent') {
+    return Math.max(0, Math.round(hourlyRate * (1 - discountValue / 100)));
+  }
+  return Math.max(0, Math.round(hourlyRate - discountValue));
+}
+
+export function countMembershipSessionDays(
+  membershipMonth: string,
+  membershipDays: string[]
+): number {
+  if (!membershipMonth || membershipDays.length === 0) return 0;
+  const [yStr, mStr] = membershipMonth.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  if (Number.isNaN(year) || Number.isNaN(month) || month < 1 || month > 12) {
+    return 0;
+  }
+  const daysInMonth = new Date(year, month, 0).getDate();
+  let count = 0;
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const weekday = getIndonesianWeekday(iso);
+    if (membershipDays.includes(weekday)) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 export function formatCompactRupiah(amount: number): string {
@@ -207,15 +258,40 @@ function doesBookingMatchTargetSchedule(
   return booking.playDate === target.playDate;
 }
 
+export function getBookingActiveSlotsForDateCourt(
+  booking: ScheduleBooking,
+  isoDate: string,
+  court: string
+): string[] {
+  const baseSlots = booking.courtTimeSlots?.[court] ?? booking.timeSlots;
+  if (!booking.excludedSlots || booking.excludedSlots.length === 0) {
+    return baseSlots;
+  }
+  return baseSlots.filter(
+    (slot) =>
+      !booking.excludedSlots!.some(
+        (ex) =>
+          ex.date === isoDate && ex.court === court && ex.timeSlot === slot
+      )
+  );
+}
+
 export function getOccupiedTimeSlots(params: {
   bookings: ScheduleBooking[];
   timeSlots: string[];
   selectedCourts: string[];
   scheduleType: ScheduleType;
   playDate: string;
+  playDates?: string[];
   membershipMonth: string;
   membershipDays: string[];
   ignoreBookingId?: string;
+  ignoreSlotTarget?: {
+    bookingId: string;
+    date: string;
+    court: string;
+    slots: string[];
+  };
 }): Map<string, string> {
   const occupied = new Map<string, string>();
   const {
@@ -224,14 +300,27 @@ export function getOccupiedTimeSlots(params: {
     selectedCourts,
     scheduleType,
     playDate,
+    playDates,
     membershipMonth,
     membershipDays,
     ignoreBookingId,
+    ignoreSlotTarget,
   } = params;
 
   if (selectedCourts.length === 0) {
     return occupied;
   }
+
+  const targetDates =
+    scheduleType === 'membership'
+      ? [playDate]
+      : playDates && playDates.length > 0
+        ? playDates
+        : playDate
+          ? [playDate]
+          : [];
+
+  const isMultiDate = scheduleType !== 'membership' && targetDates.length > 1;
 
   for (const booking of bookings) {
     if (ignoreBookingId && booking.id === ignoreBookingId) continue;
@@ -241,29 +330,80 @@ export function getOccupiedTimeSlots(params: {
     );
     if (matchingCourts.length === 0) continue;
 
-    if (
-      !doesBookingMatchTargetSchedule(booking, {
-        scheduleType,
-        playDate,
-        membershipMonth,
-        membershipDays,
-      })
-    ) {
+    if (scheduleType === 'membership') {
+      if (
+        !doesBookingMatchTargetSchedule(booking, {
+          scheduleType,
+          playDate,
+          membershipMonth,
+          membershipDays,
+        })
+      ) {
+        continue;
+      }
+
+      for (const court of matchingCourts) {
+        const bookedSlotsForCourt = playDate
+          ? getBookingActiveSlotsForDateCourt(booking, playDate, court)
+          : (booking.courtTimeSlots?.[court] ?? booking.timeSlots);
+        for (const candidateSlot of timeSlots) {
+          if (occupied.has(candidateSlot)) continue;
+          const hasOverlap = bookedSlotsForCourt.some((bookedSlot) =>
+            doTimeSlotsOverlap(candidateSlot, bookedSlot)
+          );
+          if (hasOverlap) {
+            occupied.set(
+              candidateSlot,
+              `Sudah terisi (${court} · ${booking.bookerName})`
+            );
+          }
+        }
+      }
       continue;
     }
 
-    for (const court of matchingCourts) {
-      const bookedSlotsForCourt = booking.courtTimeSlots?.[court] ?? booking.timeSlots;
-      for (const candidateSlot of timeSlots) {
-        if (occupied.has(candidateSlot)) continue;
-        const hasOverlap = bookedSlotsForCourt.some((bookedSlot) =>
-          doTimeSlotsOverlap(candidateSlot, bookedSlot)
+    for (const targetDate of targetDates) {
+      if (
+        !doesBookingMatchTargetSchedule(booking, {
+          scheduleType,
+          playDate: targetDate,
+          membershipMonth,
+          membershipDays,
+        })
+      ) {
+        continue;
+      }
+
+      for (const court of matchingCourts) {
+        let bookedSlotsForCourt = getBookingActiveSlotsForDateCourt(
+          booking,
+          targetDate,
+          court
         );
-        if (hasOverlap) {
-          occupied.set(
-            candidateSlot,
-            `Sudah terisi (${court} · ${booking.bookerName})`
+        if (
+          ignoreSlotTarget &&
+          booking.id === ignoreSlotTarget.bookingId &&
+          targetDate === ignoreSlotTarget.date &&
+          court === ignoreSlotTarget.court
+        ) {
+          bookedSlotsForCourt = bookedSlotsForCourt.filter(
+            (s) => !ignoreSlotTarget.slots.includes(s)
           );
+        }
+
+        for (const candidateSlot of timeSlots) {
+          if (occupied.has(candidateSlot)) continue;
+          const hasOverlap = bookedSlotsForCourt.some((bookedSlot) =>
+            doTimeSlotsOverlap(candidateSlot, bookedSlot)
+          );
+          if (hasOverlap) {
+            occupied.set(
+              candidateSlot,
+              isMultiDate
+                ? `Sudah terisi (${formatTanggalPendek(targetDate)} · ${court} · ${booking.bookerName})`
+                : `Sudah terisi (${court} · ${booking.bookerName})`
+            );
+          }
         }
       }
     }
@@ -332,6 +472,8 @@ export function exportBookingsToCsv(bookings: ScheduleBooking[]): void {
     'Jam Main',
     'Metode Pembayaran',
     'Tanggal Pembayaran',
+    'Diskon',
+    'Keterangan Diskon',
   ];
 
   const escapeCsv = (val: string | number) => {
@@ -366,6 +508,19 @@ export function exportBookingsToCsv(bookings: ScheduleBooking[]): void {
           }`
         : b.playDate;
 
+    const discountDisplay =
+      b.scheduleType === 'internal'
+        ? '-'
+        : formatBookingDiscount(
+            b.discountType,
+            b.discountValue,
+            b.discountScope
+          ) || '-';
+    const discountNoteDisplay =
+      b.scheduleType === 'internal' || !b.discountValue || b.discountValue <= 0
+        ? '-'
+        : b.discountNote?.trim() || '-';
+
     return [
       jadwalDisplay,
       b.scheduleType === 'regular'
@@ -379,6 +534,8 @@ export function exportBookingsToCsv(bookings: ScheduleBooking[]): void {
       formatBookingTimeSummary(b),
       b.scheduleType === 'internal' ? '-' : b.paymentMethod,
       b.scheduleType === 'internal' ? '-' : b.paymentDate || '-',
+      discountDisplay,
+      discountNoteDisplay,
     ];
   });
 

@@ -69,7 +69,7 @@ export const GlassLocationInput: React.FC<GlassLocationInputProps> = ({
             if (!open) setOpen(true);
           }}
           placeholder={placeholder}
-          className="w-full pl-9 pr-9 py-2.5 rounded-xl text-sm bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--spil-accent)] transition-colors"
+          className="w-full pl-9 pr-9 py-2.5 rounded-xl text-sm bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--spil-accent)] transition-colors"
         />
         <button
           type="button"

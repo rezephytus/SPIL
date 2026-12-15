@@ -19,7 +19,11 @@ import {
   IoChevronDownOutline,
   IoChevronForwardOutline,
 } from 'react-icons/io5';
-import { ScheduleBooking, VenueSettings } from '../types/spil';
+import {
+  ScheduleBooking,
+  ScheduleSlotContext,
+  VenueSettings,
+} from '../types/spil';
 import { ScheduleTimetable } from './ScheduleTimetable';
 
 const WEEKDAY_HEADERS = [
@@ -194,7 +198,10 @@ function shiftMonth(
 interface ScheduleViewProps {
   bookings: ScheduleBooking[];
   venueSettings: VenueSettings;
-  onEditBooking?: (booking: ScheduleBooking) => void;
+  onEditBooking?: (
+    booking: ScheduleBooking,
+    slotContext?: ScheduleSlotContext
+  ) => void;
   onQuickBook?: (playDate: string, court: string, timeSlot: string) => void;
   children?: React.ReactNode;
 }
@@ -559,7 +566,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 isSelected
                   ? day.isSunday
                     ? 'text-white/90'
-                    : 'text-[var(--spil-accent-fg)]/80'
+                    : 'text-[var(--spil-accent-fg)] opacity-90'
                   : isToday
                     ? day.isSunday
                       ? 'text-rose-600 dark:text-rose-400 font-semibold'
@@ -652,7 +659,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               type="button"
               onClick={handlePrev}
               aria-label={open ? 'Bulan sebelumnya' : 'Minggu sebelumnya'}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-xl bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] text-slate-800 dark:text-slate-200 hover:bg-slate-900/20 dark:hover:bg-white/10 hover:text-[var(--spil-accent-text)] active:scale-95 transition-all duration-150 cursor-pointer shrink-0"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-xl bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] text-slate-800 dark:text-slate-200 hover:bg-slate-900/20 dark:hover:bg-white/10 hover:text-[var(--spil-accent-text)] active:scale-95 transition-all duration-150 cursor-pointer shrink-0"
             >
               <IoChevronBackOutline className="w-4 h-4" />
             </button>
@@ -699,7 +706,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               type="button"
               onClick={handleNext}
               aria-label={open ? 'Bulan berikutnya' : 'Minggu berikutnya'}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-xl bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] text-slate-800 dark:text-slate-200 hover:bg-slate-900/20 dark:hover:bg-white/10 hover:text-[var(--spil-accent-text)] active:scale-95 transition-all duration-150 cursor-pointer shrink-0"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-xl bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] text-slate-800 dark:text-slate-200 hover:bg-slate-900/20 dark:hover:bg-white/10 hover:text-[var(--spil-accent-text)] active:scale-95 transition-all duration-150 cursor-pointer shrink-0"
             >
               <IoChevronForwardOutline className="w-4 h-4" />
             </button>

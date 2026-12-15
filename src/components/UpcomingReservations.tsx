@@ -1,250 +1,18 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { getLocalIsoDate } from '../utils/format';
+import { IoShield } from 'react-icons/io5';
+import { ScheduleBooking } from '../types/spil';
+import {
+  dateToIso,
+  getBookingActiveSlotsForDateCourt,
+  getIndonesianWeekday,
+} from '../utils/format';
 
-export interface DummyReservation {
-  id: string;
-  dayOffset: number;
-  playTime: string;
-  fieldName: string;
-  bookerName: string;
-}
-
-const RAW_DUMMY_RESERVATIONS: DummyReservation[] = [
-  // Hari Ini (dayOffset: 0)
-  {
-    id: 'res-01',
-    dayOffset: 0,
-    playTime: '08:00 - 10:00',
-    fieldName: 'Lapangan 04',
-    bookerName: 'Bagas Pratama',
-  },
-  {
-    id: 'res-02',
-    dayOffset: 0,
-    playTime: '08:00 - 09:00',
-    fieldName: 'Lapangan 01',
-    bookerName: 'Rizky Ramadhan',
-  },
-  {
-    id: 'res-03',
-    dayOffset: 0,
-    playTime: '08:00 - 09:30',
-    fieldName: 'Lapangan 02',
-    bookerName: 'Dika Maulana',
-  },
-  {
-    id: 'res-04',
-    dayOffset: 0,
-    playTime: '09:00 - 11:00',
-    fieldName: 'Lapangan 03',
-    bookerName: 'Fajar Nugroho',
-  },
-  {
-    id: 'res-05',
-    dayOffset: 0,
-    playTime: '10:00 - 11:30',
-    fieldName: 'Lapangan 05',
-    bookerName: 'Siti Rahma',
-  },
-  {
-    id: 'res-06',
-    dayOffset: 0,
-    playTime: '10:00 - 12:00',
-    fieldName: 'Lapangan 01',
-    bookerName: 'Hendra Kusuma',
-  },
-  {
-    id: 'res-07',
-    dayOffset: 0,
-    playTime: '13:00 - 15:00',
-    fieldName: 'Lapangan 04',
-    bookerName: 'Kevin Santoso',
-  },
-  {
-    id: 'res-08',
-    dayOffset: 0,
-    playTime: '13:00 - 14:30',
-    fieldName: 'Lapangan 02',
-    bookerName: 'Aldi Firmansyah',
-  },
-  {
-    id: 'res-09',
-    dayOffset: 0,
-    playTime: '15:30 - 17:00',
-    fieldName: 'Lapangan 06',
-    bookerName: 'Bima Sakti',
-  },
-  {
-    id: 'res-10',
-    dayOffset: 0,
-    playTime: '17:00 - 19:00',
-    fieldName: 'Lapangan 03',
-    bookerName: 'Ilham Saputra',
-  },
-  {
-    id: 'res-11',
-    dayOffset: 0,
-    playTime: '19:00 - 20:30',
-    fieldName: 'Lapangan 05',
-    bookerName: 'Farhan Azhari',
-  },
-  {
-    id: 'res-12',
-    dayOffset: 0,
-    playTime: '19:00 - 21:00',
-    fieldName: 'Lapangan 01',
-    bookerName: 'Arif Budiman',
-  },
-
-  // Besok (dayOffset: 1)
-  {
-    id: 'res-13',
-    dayOffset: 1,
-    playTime: '08:00 - 09:30',
-    fieldName: 'Lapangan 03',
-    bookerName: 'Naufal Hakim',
-  },
-  {
-    id: 'res-14',
-    dayOffset: 1,
-    playTime: '08:00 - 10:00',
-    fieldName: 'Lapangan 01',
-    bookerName: 'Yoga Permana',
-  },
-  {
-    id: 'res-15',
-    dayOffset: 1,
-    playTime: '10:30 - 12:00',
-    fieldName: 'Lapangan 02',
-    bookerName: 'Taufik Hidayat',
-  },
-  {
-    id: 'res-16',
-    dayOffset: 1,
-    playTime: '14:00 - 16:00',
-    fieldName: 'Lapangan 06',
-    bookerName: 'Andra Wijaya',
-  },
-  {
-    id: 'res-17',
-    dayOffset: 1,
-    playTime: '16:00 - 17:30',
-    fieldName: 'Lapangan 04',
-    bookerName: 'Reza Pahlevi',
-  },
-  {
-    id: 'res-18',
-    dayOffset: 1,
-    playTime: '18:30 - 20:00',
-    fieldName: 'Lapangan 02',
-    bookerName: 'Rama Putra',
-  },
-  {
-    id: 'res-19',
-    dayOffset: 1,
-    playTime: '20:00 - 22:00',
-    fieldName: 'Lapangan 05',
-    bookerName: 'Dimas Prayoga',
-  },
-
-  // 2 Hari Lagi (dayOffset: 2)
-  {
-    id: 'res-20',
-    dayOffset: 2,
-    playTime: '09:00 - 10:30',
-    fieldName: 'Lapangan 02',
-    bookerName: 'Gilang Mahendra',
-  },
-  {
-    id: 'res-21',
-    dayOffset: 2,
-    playTime: '09:00 - 11:00',
-    fieldName: 'Lapangan 01',
-    bookerName: 'Bayu Setiawan',
-  },
-  {
-    id: 'res-22',
-    dayOffset: 2,
-    playTime: '13:30 - 15:00',
-    fieldName: 'Lapangan 05',
-    bookerName: 'Nadia Putri',
-  },
-  {
-    id: 'res-23',
-    dayOffset: 2,
-    playTime: '17:00 - 19:00',
-    fieldName: 'Lapangan 03',
-    bookerName: 'Wahyu Hidayat',
-  },
-  {
-    id: 'res-24',
-    dayOffset: 2,
-    playTime: '19:30 - 21:00',
-    fieldName: 'Lapangan 04',
-    bookerName: 'Zaki Mubarak',
-  },
-
-  // 3 Hari Lagi (dayOffset: 3)
-  {
-    id: 'res-25',
-    dayOffset: 3,
-    playTime: '08:30 - 10:00',
-    fieldName: 'Lapangan 01',
-    bookerName: 'Rian Kurniawan',
-  },
-  {
-    id: 'res-26',
-    dayOffset: 3,
-    playTime: '11:00 - 13:00',
-    fieldName: 'Lapangan 06',
-    bookerName: 'Teguh Santoso',
-  },
-  {
-    id: 'res-27',
-    dayOffset: 3,
-    playTime: '16:00 - 18:00',
-    fieldName: 'Lapangan 03',
-    bookerName: 'Fikri Alamsyah',
-  },
-  {
-    id: 'res-28',
-    dayOffset: 3,
-    playTime: '16:00 - 17:30',
-    fieldName: 'Lapangan 02',
-    bookerName: 'Dewi Lestari',
-  },
-
-  // 4 Hari Lagi (dayOffset: 4)
-  {
-    id: 'res-29',
-    dayOffset: 4,
-    playTime: '09:30 - 11:00',
-    fieldName: 'Lapangan 04',
-    bookerName: 'Hafiz Maulana',
-  },
-  {
-    id: 'res-30',
-    dayOffset: 4,
-    playTime: '15:00 - 17:00',
-    fieldName: 'Lapangan 01',
-    bookerName: 'Prasetyo Adi',
-  },
-  {
-    id: 'res-31',
-    dayOffset: 4,
-    playTime: '18:00 - 20:00',
-    fieldName: 'Lapangan 05',
-    bookerName: 'Rendra Wijaya',
-  },
-  {
-    id: 'res-32',
-    dayOffset: 4,
-    playTime: '18:00 - 19:30',
-    fieldName: 'Lapangan 02',
-    bookerName: 'Surya Darma',
-  },
-];
+export type ReservationKind =
+  | 'Manual Book'
+  | 'Online Book'
+  | 'Membership'
+  | 'Internal';
 
 function parseStartMinutes(playTime: string): number {
   const startPart = playTime.split('-')[0]?.trim() ?? '';
@@ -253,6 +21,32 @@ function parseStartMinutes(playTime: string): number {
     return Number.MAX_SAFE_INTEGER;
   }
   return hh * 60 + mm;
+}
+
+function parseEndMinutes(slots: string[], playTime: string): number {
+  const sources = slots.length > 0 ? slots : [playTime];
+  let maxEnd = -1;
+
+  for (const raw of sources) {
+    const parts = raw.split('-');
+    if (parts.length < 2) continue;
+    const startPart = parts[0]?.trim() ?? '';
+    const endPart = parts[parts.length - 1]?.trim() ?? '';
+    const [sh, sm] = startPart.split(':').map(Number);
+    const [eh, em] = endPart.split(':').map(Number);
+    if (Number.isNaN(eh) || Number.isNaN(em)) continue;
+
+    let endMins = eh * 60 + em;
+    const startMins = !Number.isNaN(sh) && !Number.isNaN(sm) ? sh * 60 + sm : -1;
+    if (endMins === 0 && startMins >= 0) {
+      endMins = 24 * 60;
+    }
+    if (endMins > maxEnd) {
+      maxEnd = endMins;
+    }
+  }
+
+  return maxEnd >= 0 ? maxEnd : Number.MAX_SAFE_INTEGER;
 }
 
 function parseFieldNumber(fieldName: string): number {
@@ -272,16 +66,150 @@ function formatReservationDate(isoDate: string): string {
   }).format(date);
 }
 
-export const UpcomingReservations: React.FC = () => {
+function resolveBookingKind(booking: ScheduleBooking): ReservationKind {
+  if (booking.scheduleType === 'membership') return 'Membership';
+  if (booking.scheduleType === 'internal') return 'Internal';
+  const method = booking.paymentMethod.trim().toLowerCase();
+  if (method.includes('ayo') || method.includes('online')) {
+    return 'Online Book';
+  }
+  return 'Manual Book';
+}
+
+function formatCourtPlayTime(slots: string[]): string {
+  if (slots.length === 0) return '-';
+  if (slots.length === 1) return slots[0];
+  const firstStart = slots[0].split('-')[0]?.trim() ?? '';
+  const lastEnd = slots[slots.length - 1].split('-')[1]?.trim() ?? '';
+  if (firstStart && lastEnd) {
+    return `${firstStart} - ${lastEnd}`;
+  }
+  return slots.join(', ');
+}
+
+function getKindTextClasses(kind: ReservationKind): string {
+  switch (kind) {
+    case 'Online Book':
+      return 'text-emerald-700 dark:text-emerald-300';
+    case 'Membership':
+      return 'text-amber-700 dark:text-amber-300';
+    case 'Internal':
+      return 'text-amber-700 dark:text-amber-300';
+    default:
+      return 'text-slate-600 dark:text-slate-300';
+  }
+}
+
+interface UpcomingReservationsProps {
+  bookings?: ScheduleBooking[];
+}
+
+export const UpcomingReservations: React.FC<UpcomingReservationsProps> = ({
+  bookings = [],
+}) => {
+  const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
+
+  useEffect(() => {
+    const updateClock = () => setNowTimestamp(Date.now());
+    const intervalId = window.setInterval(updateClock, 15_000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        updateClock();
+      }
+    };
+    window.addEventListener('focus', updateClock);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', updateClock);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
   const sortedReservations = useMemo(() => {
-    return RAW_DUMMY_RESERVATIONS.map((item) => {
-      const isoDate = getLocalIsoDate(item.dayOffset);
-      return {
-        ...item,
-        isoDate,
-        formattedDate: formatReservationDate(isoDate),
-      };
-    }).sort((a, b) => {
+    const now = new Date(nowTimestamp);
+    const todayIso = dateToIso(now);
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+    const items: {
+      id: string;
+      isoDate: string;
+      playTime: string;
+      fieldName: string;
+      displayName: string;
+      kind: ReservationKind;
+      formattedDate: string;
+    }[] = [];
+
+    const hasNotPassed = (isoDate: string, slots: string[], playTime: string) => {
+      if (isoDate > todayIso) return true;
+      if (isoDate < todayIso) return false;
+      const endMinutes = parseEndMinutes(slots, playTime);
+      return endMinutes > nowMinutes;
+    };
+
+    for (const booking of bookings) {
+      const kind = resolveBookingKind(booking);
+      const trimmedClub = booking.clubName?.trim() ?? '';
+      const hasClub = trimmedClub.length > 0 && trimmedClub !== '-';
+      const displayName = hasClub
+        ? `${trimmedClub} - ${booking.bookerName}`
+        : booking.bookerName;
+
+      if (booking.scheduleType === 'membership') {
+        for (let offset = 0; offset <= 6; offset++) {
+          const targetDate = new Date(
+            now.getFullYear(),
+            now.getMonth(),
+            now.getDate() + offset
+          );
+          const isoDate = dateToIso(targetDate);
+          const weekday = getIndonesianWeekday(isoDate);
+          if (
+            booking.membershipMonth === isoDate.slice(0, 7) &&
+            booking.membershipDays?.includes(weekday)
+          ) {
+            for (const court of booking.courts) {
+              const slots = getBookingActiveSlotsForDateCourt(
+                booking,
+                isoDate,
+                court
+              );
+              if (slots.length === 0) continue;
+              const playTime = formatCourtPlayTime(slots);
+              if (!hasNotPassed(isoDate, slots, playTime)) continue;
+              items.push({
+                id: `${booking.id}-${isoDate}-${court}`,
+                isoDate,
+                playTime,
+                fieldName: court,
+                displayName,
+                kind,
+                formattedDate: formatReservationDate(isoDate),
+              });
+            }
+          }
+        }
+      } else if (booking.playDate >= todayIso) {
+        for (const court of booking.courts) {
+          const slots = booking.courtTimeSlots?.[court] ?? booking.timeSlots;
+          const playTime = formatCourtPlayTime(slots);
+          if (!hasNotPassed(booking.playDate, slots, playTime)) continue;
+          items.push({
+            id: `${booking.id}-${court}`,
+            isoDate: booking.playDate,
+            playTime,
+            fieldName: court,
+            displayName,
+            kind,
+            formattedDate: formatReservationDate(booking.playDate),
+          });
+        }
+      }
+    }
+
+    return items.sort((a, b) => {
       const dateDiff = a.isoDate.localeCompare(b.isoDate);
       if (dateDiff !== 0) return dateDiff;
 
@@ -291,50 +219,74 @@ export const UpcomingReservations: React.FC = () => {
 
       return parseFieldNumber(a.fieldName) - parseFieldNumber(b.fieldName);
     });
-  }, []);
+  }, [bookings, nowTimestamp]);
 
   return (
     <section
       aria-label="Daftar Reservasi Terdekat"
       className="relative z-10 pt-0 space-y-2.5"
     >
-      {sortedReservations.map((item, idx) => (
-        <motion.div
-          key={item.id}
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{
-            duration: 0.18,
-            delay: Math.min(idx * 0.012, 0.25),
-            ease: [0.16, 1, 0.3, 1],
-          }}
-          className="glass-tile flex items-center gap-3.5 px-4 py-[18px] rounded-xl transition-colors"
-        >
-          <span className="text-xs font-mono-tabular font-bold text-slate-900 dark:text-white whitespace-nowrap shrink-0">
-            {item.playTime}
-          </span>
-
-          <span
-            aria-hidden="true"
-            className="h-9 w-px bg-slate-900/15 dark:bg-white/15 shrink-0"
-          />
-
-          <div className="min-w-0 flex-1 flex flex-col gap-1">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-              <span className="text-xs font-mono-tabular font-medium text-[var(--spil-accent-text)] whitespace-nowrap shrink-0">
-                {item.fieldName}
-              </span>
-              <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                {item.bookerName}
-              </span>
-            </div>
-
-            <span className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
-              {item.formattedDate}
+      {sortedReservations.length === 0 ? (
+        <div className="glass-tile px-4 py-6 rounded-xl text-center text-xs text-slate-500 dark:text-slate-400">
+          Belum ada reservasi terdekat.
+        </div>
+      ) : (
+        sortedReservations.map((item, idx) => (
+          <motion.div
+            key={item.id}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{
+              duration: 0.18,
+              delay: Math.min(idx * 0.012, 0.25),
+              ease: [0.16, 1, 0.3, 1],
+            }}
+            className="glass-tile flex items-center gap-3.5 px-4 py-[18px] rounded-xl transition-colors"
+          >
+            <span className="text-xs font-mono-tabular font-bold text-slate-900 dark:text-white whitespace-nowrap shrink-0">
+              {item.playTime}
             </span>
-          </div>
-        </motion.div>
-      ))}
+
+            <span
+              aria-hidden="true"
+              className="h-9 w-px bg-slate-900/15 dark:bg-white/15 shrink-0"
+            />
+
+            <div className="min-w-0 flex-1 flex flex-col gap-1">
+              <div className="flex items-start justify-between gap-2 min-w-0">
+                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                  <span className="text-xs font-mono-tabular font-medium text-[var(--spil-accent-text)] whitespace-nowrap shrink-0">
+                    {item.fieldName}
+                  </span>
+                  <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                    {item.displayName}
+                  </span>
+                </div>
+
+                <span
+                  className={`inline-flex items-center gap-1 text-[11px] font-semibold whitespace-nowrap shrink-0 ${getKindTextClasses(
+                    item.kind
+                  )}`}
+                >
+                  {item.kind === 'Membership' && (
+                    <IoShield
+                      aria-hidden="true"
+                      className="w-3 h-3 text-amber-500 dark:text-amber-400 shrink-0"
+                    />
+                  )}
+                  <span>{item.kind}</span>
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                <span className="font-mono-tabular text-slate-500 dark:text-slate-400">
+                  {item.formattedDate}
+                </span>
+              </div>
+            </div>
+          </motion.div>
+        ))
+      )}
     </section>
   );
 };

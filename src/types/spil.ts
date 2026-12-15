@@ -83,6 +83,18 @@ export const DEFAULT_VENUE_PAYMENT_OPTIONS: string[] = [
 
 export type ScheduleType = 'regular' | 'membership' | 'internal';
 
+export type DiscountType = 'nominal' | 'percent';
+
+export type DiscountScope = 'per_hour' | 'total';
+
+export interface VenueDiscountPreset {
+  id: string;
+  label: string;
+  type: DiscountType;
+  value: number;
+  note?: string;
+}
+
 export interface VenueSettings {
   venueName: string;
   courtCount: number;
@@ -90,7 +102,27 @@ export interface VenueSettings {
   closeHour: number; // 1..24
   slotDurationMinutes: number; // 60 default (1 hour)
   paymentOptions: string[];
+  hourlyRate: number; // Base rate per hour in IDR (0 = unset)
+  membershipDiscountType: DiscountType;
+  membershipDiscountValue: number; // Per-hour discount for Membership
+  discountPresets: VenueDiscountPreset[];
 }
+
+export const DEFAULT_VENUE_DISCOUNT_PRESETS: VenueDiscountPreset[] = [
+  {
+    id: 'preset-umum-10k',
+    label: 'Promo Umum',
+    type: 'nominal',
+    value: 10000,
+  },
+  {
+    id: 'preset-khusus-15pct',
+    label: 'Khusus Pelanggan',
+    type: 'percent',
+    value: 15,
+    note: 'Khusus pelanggan tetap',
+  },
+];
 
 export const DEFAULT_VENUE_SETTINGS: VenueSettings = {
   venueName: 'SPIL Arena',
@@ -99,7 +131,23 @@ export const DEFAULT_VENUE_SETTINGS: VenueSettings = {
   closeHour: 22,
   slotDurationMinutes: 60,
   paymentOptions: DEFAULT_VENUE_PAYMENT_OPTIONS,
+  hourlyRate: 75000,
+  membershipDiscountType: 'nominal',
+  membershipDiscountValue: 10000,
+  discountPresets: DEFAULT_VENUE_DISCOUNT_PRESETS,
 };
+
+export interface ScheduleExcludedSlot {
+  date: string; // YYYY-MM-DD
+  court: string;
+  timeSlot: string;
+}
+
+export interface ScheduleSlotContext {
+  date: string; // YYYY-MM-DD
+  court: string;
+  timeSlot: string;
+}
 
 export interface ScheduleBooking {
   id: string;
@@ -112,8 +160,13 @@ export interface ScheduleBooking {
   courts: string[];
   timeSlots: string[];
   courtTimeSlots?: Record<string, string[]>;
+  excludedSlots?: ScheduleExcludedSlot[];
   paymentMethod: string;
   paymentDate: string; // YYYY-MM-DD (defaults empty in form, auto-filled with input date on save)
+  discountType?: DiscountType;
+  discountValue?: number;
+  discountScope?: DiscountScope;
+  discountNote?: string;
   amount: number;
   notes: string;
   createdAt: number;
@@ -126,3 +179,228 @@ export const DEFAULT_LOCATIONS = [
   'Gerbang Utama',
   'Gudang Distribusi',
 ] as const;
+
+export type MoreSubTab =
+  | 'invoice'
+  | 'customers'
+  | 'profile'
+  | 'backup'
+  | 'template'
+  | 'staff'
+  | 'venue'
+  | 'themes';
+
+export interface CustomerContact {
+  key: string;
+  bookerName: string;
+  clubName: string;
+  phone: string;
+  email: string;
+  notes: string;
+  updatedAt: number;
+}
+
+export interface UserProfile {
+  fullName: string;
+  email: string;
+  phone: string;
+  roleTitle: string;
+  pinCode: string;
+  avatarDataUrl?: string;
+}
+
+export const DEFAULT_USER_PROFILE: UserProfile = {
+  fullName: 'Pengelola Venue',
+  email: 'admin@spilarena.id',
+  phone: '0812-3456-7890',
+  roleTitle: 'Owner',
+  pinCode: '',
+  avatarDataUrl: '',
+};
+
+export type StaffRole =
+  | 'Manager'
+  | 'Kasir'
+  | 'Operator Lapangan'
+  | 'Kebersihan & Maintenance';
+
+export type StaffShift =
+  | 'Pagi (08:00 - 15:00)'
+  | 'Sore (15:00 - 22:00)'
+  | 'Full Day';
+
+export type StaffStatus = 'active' | 'inactive';
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: StaffRole;
+  shift: StaffShift;
+  phone: string;
+  status: StaffStatus;
+  joinedDate: string;
+}
+
+export const STAFF_ROLES: StaffRole[] = [
+  'Manager',
+  'Kasir',
+  'Operator Lapangan',
+  'Kebersihan & Maintenance',
+];
+
+export const STAFF_SHIFTS: StaffShift[] = [
+  'Pagi (08:00 - 15:00)',
+  'Sore (15:00 - 22:00)',
+  'Full Day',
+];
+
+export type UploadedFormulaRole =
+  | 'total_income'
+  | 'total_expense'
+  | 'net_balance'
+  | 'tx_count'
+  | 'schedule_count'
+  | 'formula_only';
+
+export type UploadedTableColumnKey =
+  | 'tx_date'
+  | 'tx_type'
+  | 'tx_title'
+  | 'tx_category'
+  | 'tx_location'
+  | 'tx_pic'
+  | 'tx_method'
+  | 'tx_amount'
+  | 'tx_income'
+  | 'tx_expense'
+  | 'tx_notes'
+  | 'sch_playDate'
+  | 'sch_category'
+  | 'sch_bookerName'
+  | 'sch_clubName'
+  | 'sch_courts'
+  | 'sch_timeSlots'
+  | 'sch_paymentMethod'
+  | 'sch_paymentDate'
+  | 'sch_discount'
+  | 'sch_discountNote';
+
+export interface UploadedTemplateFormulaItem {
+  sheetName: string;
+  cellRef: string;
+  formula: string;
+  label: string;
+  inferredRole: UploadedFormulaRole;
+}
+
+export interface UploadedTemplateTableColumn {
+  colIndex: number;
+  colLetter: string;
+  headerText: string;
+  field: UploadedTableColumnKey;
+}
+
+export interface UploadedTemplateTableMapping {
+  sheetName: string;
+  section: 'transactions' | 'schedules';
+  headerRow: number; // 1-indexed
+  dataStartRow: number; // 1-indexed
+  dataEndRow: number | null; // 1-indexed max row before summary formulas, or null if unbounded
+  columns: UploadedTemplateTableColumn[];
+}
+
+export interface UploadedTemplateMarginInfo {
+  left: number; // inches
+  right: number;
+  top: number;
+  bottom: number;
+  header: number;
+  footer: number;
+}
+
+export interface UploadedTemplateSummaryBindings {
+  venueNameCell: string;
+  periodRangeCell: string;
+  totalIncomeCell: string;
+  totalExpenseCell: string;
+  netBalanceCell: string;
+}
+
+export interface UploadedTemplatePreviewCell {
+  row: number; // 1-indexed
+  col: number; // 1-indexed
+  ref: string;
+  text: string;
+  formula?: string;
+}
+
+export interface UploadedReportTemplate {
+  id: string;
+  fileName: string;
+  fileSize: number;
+  fileExt: string;
+  uploadedAt: number;
+  enabled: boolean;
+  lockOriginalLayout: boolean;
+  workbookBase64: string;
+  sheetNames: string[];
+  targetSheetName: string;
+  rowCount: number;
+  colCount: number;
+  mergeCount: number;
+  colWidthsCount: number;
+  rowHeightsCount: number;
+  margins: UploadedTemplateMarginInfo;
+  detectedPaperSize?: 'a4' | 'a5' | 'letter' | 'f4';
+  detectedOrientation?: 'portrait' | 'landscape';
+  detectedHeaderTitle?: string;
+  detectedSubHeader?: string;
+  detectedFooterNote?: string;
+  formulas: UploadedTemplateFormulaItem[];
+  tableMappings: UploadedTemplateTableMapping[];
+  summaryBindings: UploadedTemplateSummaryBindings;
+  previewRows: UploadedTemplatePreviewCell[][];
+}
+
+export interface ReportTemplateSettings {
+  headerTitle: string;
+  subHeaderText: string;
+  venueAddress: string;
+  footerNote: string;
+  defaultRangeMode: 'weekly' | 'monthly';
+  defaultFormat: 'pdf' | 'csv' | 'excel' | 'png';
+  defaultPaperSize: 'a4' | 'a5' | 'letter' | 'f4';
+  defaultOrientation: 'portrait' | 'landscape';
+  includeSummaryCards: boolean;
+  includeTransactions: boolean;
+  includeSchedules: boolean;
+  includeDiscountDetails: boolean;
+  showSignatures: boolean;
+  signatureLeftLabel: string;
+  signatureRightLabel: string;
+  weeklyUploadedTemplate?: UploadedReportTemplate | null;
+  monthlyUploadedTemplate?: UploadedReportTemplate | null;
+  uploadedTemplate?: UploadedReportTemplate | null;
+}
+
+export const DEFAULT_REPORT_TEMPLATE: ReportTemplateSettings = {
+  headerTitle: 'SPIL — Laporan Keuangan & Jadwal',
+  subHeaderText: 'Rekap Operasional & Pendapatan Lapangan',
+  venueAddress: 'Jl. Gelora Olahraga No. 12, Indonesia',
+  footerNote: 'Dokumen dicetak resmi melalui sistem pencatatan SPIL.',
+  defaultRangeMode: 'monthly',
+  defaultFormat: 'pdf',
+  defaultPaperSize: 'a4',
+  defaultOrientation: 'portrait',
+  includeSummaryCards: true,
+  includeTransactions: true,
+  includeSchedules: true,
+  includeDiscountDetails: true,
+  showSignatures: false,
+  signatureLeftLabel: 'Dibuat Oleh (Admin)',
+  signatureRightLabel: 'Disetujui Oleh (Owner)',
+  weeklyUploadedTemplate: null,
+  monthlyUploadedTemplate: null,
+  uploadedTemplate: null,
+};
+

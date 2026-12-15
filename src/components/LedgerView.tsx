@@ -114,7 +114,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       <section className="glass-surface relative z-20 rounded-2xl p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Segmented Type Filter with smooth sliding pill */}
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/10 dark:border-white/10">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/10 dark:border-white/10">
             {(
               [
                 { id: 'all', label: 'Semua' },
@@ -160,7 +160,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Cari keterangan, lokasi, petugas..."
-                className="w-full pl-9 pr-8 py-2 rounded-xl text-xs bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--spil-accent)] transition-colors"
+                className="w-full pl-9 pr-8 py-2 rounded-xl text-xs bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--spil-accent)] transition-colors"
               />
               {search && (
                 <button
@@ -196,7 +196,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
               type="button"
               onClick={() => exportEntriesToCsv(filteredEntries)}
               disabled={filteredEntries.length === 0}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-800 dark:text-slate-200 hover:border-[var(--spil-accent)] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-800 dark:text-slate-200 hover:border-[var(--spil-accent)] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <IoDownloadOutline className="w-4 h-4" />
               Unduh CSV

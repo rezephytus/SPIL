@@ -65,7 +65,7 @@ export const GlassDropdown: React.FC<GlassDropdownProps> = ({
         aria-expanded={open}
         aria-haspopup="listbox"
         onClick={() => setOpen((prev) => !prev)}
-        className={`w-full inline-flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border text-slate-900 dark:text-slate-100 transition-colors cursor-pointer whitespace-nowrap ${
+        className={`w-full inline-flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border text-slate-900 dark:text-slate-100 transition-colors cursor-pointer whitespace-nowrap ${
           open
             ? 'border-[var(--spil-accent)]'
             : 'border-slate-900/12 dark:border-white/14 hover:border-[var(--spil-accent)]'

@@ -16,6 +16,7 @@ import {
   ThemeMode,
   ThemeSettings,
 } from '../types/spil';
+import { getReadableForeground } from '../utils/theme';
 
 interface ThemesViewProps {
   settings: ThemeSettings;
@@ -105,7 +106,7 @@ export const ThemesView: React.FC<ThemesViewProps> = ({
                   className={`relative flex flex-col items-start gap-2 p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
                     active
                       ? 'bg-[var(--spil-accent)] border-[var(--spil-accent)] text-[var(--spil-accent-fg)]'
-                      : 'bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border-slate-900/10 dark:border-white/10 text-slate-800 dark:text-slate-200 hover:border-[var(--spil-accent)]'
+                      : 'bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border-slate-900/10 dark:border-white/10 text-slate-800 dark:text-slate-200 hover:border-[var(--spil-accent)]'
                   }`}
                 >
                   <Icon className="w-5 h-5 shrink-0" />
@@ -165,7 +166,7 @@ export const ThemesView: React.FC<ThemesViewProps> = ({
                   {isSelected && (
                     <IoCheckmarkOutline
                       className="w-4 h-4"
-                      style={{ color: 'var(--spil-accent-fg)' }}
+                      style={{ color: getReadableForeground(preset.hex) }}
                     />
                   )}
                 </motion.button>
@@ -175,7 +176,7 @@ export const ThemesView: React.FC<ThemesViewProps> = ({
 
           {/* Custom Color Picker + Hex Input */}
           <div className="pt-2 flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 cursor-pointer text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-[var(--spil-accent)] transition-colors">
+            <label className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 cursor-pointer text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-[var(--spil-accent)] transition-colors">
               <input
                 type="color"
                 value={settings.accentColor}
@@ -192,7 +193,7 @@ export const ThemesView: React.FC<ThemesViewProps> = ({
               maxLength={7}
               onChange={(e) => handleAccentChange(e.target.value)}
               aria-label="Kode hex warna aksen"
-              className="w-28 px-3 py-2 rounded-xl text-xs font-mono-tabular uppercase bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[var(--spil-accent)] transition-colors"
+              className="w-28 px-3 py-2 rounded-xl text-xs font-mono-tabular uppercase bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[var(--spil-accent)] transition-colors"
             />
           </div>
         </section>
@@ -245,7 +246,7 @@ export const ThemesView: React.FC<ThemesViewProps> = ({
             <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
               Tingkat Transparansi Glass
             </span>
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/10 dark:border-white/10">
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/10 dark:border-white/10">
               {(
                 [
                   { id: 'transparent', label: 'Bening' },
@@ -293,7 +294,7 @@ export const ThemesView: React.FC<ThemesViewProps> = ({
             type="button"
             whileTap={{ scale: 0.97 }}
             onClick={handleReset}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900/[0.14] dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-800 dark:text-slate-200 hover:border-[var(--spil-accent)] transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/12 dark:border-white/14 text-slate-800 dark:text-slate-200 hover:border-[var(--spil-accent)] transition-colors cursor-pointer whitespace-nowrap"
           >
             <IoRefreshOutline className="w-4 h-4" />
             Reset ke Default (#35B2EF · 8px)

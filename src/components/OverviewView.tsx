@@ -5,7 +5,7 @@ import {
   IoChevronBackOutline,
   IoChevronForwardOutline,
 } from 'react-icons/io5';
-import { SpilEntry } from '../types/spil';
+import { ScheduleBooking, SpilEntry } from '../types/spil';
 import {
   formatRupiah,
   formatTanggalPendek,
@@ -17,6 +17,11 @@ import { UpcomingReservations } from './UpcomingReservations';
 
 interface OverviewViewProps {
   entries: SpilEntry[];
+  bookings?: ScheduleBooking[];
+  period?: PeriodMode;
+  periodOffset?: number;
+  onChangePeriod?: (nextPeriod: PeriodMode) => void;
+  onChangePeriodOffset?: (nextOffset: number) => void;
 }
 
 function formatPercentDelta(
@@ -61,10 +66,30 @@ const AnimatedRupiah: React.FC<{ value: number }> = ({ value }) => {
   return <>{formatRupiah(displayValue)}</>;
 };
 
-export const OverviewView: React.FC<OverviewViewProps> = ({ entries }) => {
-  const [period, setPeriod] = useState<PeriodMode>('monthly');
-  const [periodOffset, setPeriodOffset] = useState<number>(0);
+export const OverviewView: React.FC<OverviewViewProps> = ({
+  entries,
+  bookings = [],
+  period: controlledPeriod,
+  periodOffset: controlledPeriodOffset,
+  onChangePeriod,
+  onChangePeriodOffset,
+}) => {
+  const [internalPeriod, setInternalPeriod] = useState<PeriodMode>('monthly');
+  const [internalPeriodOffset, setInternalPeriodOffset] = useState<number>(0);
   const [transitionDir, setTransitionDir] = useState<number>(0);
+
+  const period = controlledPeriod ?? internalPeriod;
+  const periodOffset = controlledPeriodOffset ?? internalPeriodOffset;
+
+  const setPeriod = (next: PeriodMode) => {
+    if (onChangePeriod) onChangePeriod(next);
+    else setInternalPeriod(next);
+  };
+
+  const setPeriodOffset = (next: number) => {
+    if (onChangePeriodOffset) onChangePeriodOffset(next);
+    else setInternalPeriodOffset(next);
+  };
 
   const handleChangePeriod = (nextPeriod: PeriodMode) => {
     if (nextPeriod === period) return;
@@ -300,7 +325,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ entries }) => {
         </h2>
       </div>
 
-      <UpcomingReservations />
+      <UpcomingReservations bookings={bookings} />
     </div>
   );
 };
