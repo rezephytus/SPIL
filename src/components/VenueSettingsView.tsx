@@ -3,26 +3,33 @@ import { motion } from 'motion/react';
 import {
   IoAddOutline,
   IoBusinessOutline,
+  IoCalendarOutline,
   IoCardOutline,
   IoCloseOutline,
   IoPricetagOutline,
   IoRefreshOutline,
   IoRemoveOutline,
   IoTimeOutline,
+  IoTrashOutline,
 } from 'react-icons/io5';
 import {
   DEFAULT_VENUE_PAYMENT_OPTIONS,
   DEFAULT_VENUE_SETTINGS,
   DiscountType,
+  MEMBERSHIP_DAYS,
+  PriceRuleDayScope,
   VenueDiscountPreset,
+  VenuePriceRule,
   VenueSettings,
 } from '../types/spil';
 import {
   buildVenueCourtNames,
   computeNetHourlyRate,
   formatRupiah,
+  formatTanggalPendek,
   generateOperationalTimeSlots,
 } from '../utils/format';
+import { GlassMultiDatePicker } from './GlassDatePicker';
 import { GlassDropdown } from './GlassDropdown';
 
 interface VenueSettingsViewProps {
@@ -108,6 +115,20 @@ export const VenueSettingsView: React.FC<VenueSettingsViewProps> = ({
   const [presetType, setPresetType] = useState<DiscountType>('nominal');
   const [presetValue, setPresetValue] = useState('');
   const [presetNote, setPresetNote] = useState('');
+
+  // Dynamic pricing rule builder state
+  const [ruleLabel, setRuleLabel] = useState('');
+  const [ruleAllCourts, setRuleAllCourts] = useState(true);
+  const [ruleCourts, setRuleCourts] = useState<string[]>([]);
+  const [ruleDayScope, setRuleDayScope] = useState<PriceRuleDayScope>('holiday');
+  const [ruleDaysOfWeek, setRuleDaysOfWeek] = useState<string[]>([
+    'Sabtu',
+    'Minggu',
+  ]);
+  const [ruleUseTimeRange, setRuleUseTimeRange] = useState(false);
+  const [ruleStartHour, setRuleStartHour] = useState<number>(17);
+  const [ruleEndHour, setRuleEndHour] = useState<number>(22);
+  const [ruleHourlyRate, setRuleHourlyRate] = useState('');
 
   const handleCourtCountDelta = (delta: number) => {
     const next = Math.max(1, Math.min(24, settings.courtCount + delta));
@@ -197,6 +218,96 @@ export const VenueSettingsView: React.FC<VenueSettingsViewProps> = ({
     onChange({
       ...settings,
       discountPresets: settings.discountPresets.filter((p) => p.id !== id),
+    });
+  };
+
+  const ruleStartHourOptions = useMemo(
+    () =>
+      Array.from({ length: 24 }, (_, h) => ({
+        value: String(h),
+        label: formatHourLabel(h),
+      })),
+    []
+  );
+
+  const ruleEndHourOptions = useMemo(
+    () =>
+      Array.from({ length: Math.max(1, 24 - ruleStartHour) }, (_, idx) => {
+        const h = ruleStartHour + 1 + idx;
+        return {
+          value: String(h),
+          label: formatHourLabel(h),
+        };
+      }),
+    [ruleStartHour]
+  );
+
+  const toggleRuleCourt = (court: string) => {
+    setRuleCourts((prev) =>
+      prev.includes(court) ? prev.filter((c) => c !== court) : [...prev, court]
+    );
+  };
+
+  const toggleRuleDay = (day: string) => {
+    setRuleDaysOfWeek((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+    );
+  };
+
+  const handleAddPriceRule = () => {
+    const rateNum = Number(ruleHourlyRate.replace(/[^\d]/g, ''));
+    if (!rateNum || rateNum <= 0) return;
+    if (!ruleAllCourts && ruleCourts.length === 0) return;
+    if (ruleDayScope === 'specific_days' && ruleDaysOfWeek.length === 0) return;
+
+    const autoLabel =
+      ruleLabel.trim() ||
+      (ruleDayScope === 'holiday'
+        ? 'Tarif Hari Libur'
+        : ruleDayScope === 'specific_days'
+          ? `Tarif ${ruleDaysOfWeek.join(', ')}`
+          : ruleUseTimeRange
+            ? `Tarif ${formatHourLabel(ruleStartHour)}–${formatHourLabel(ruleEndHour)}`
+            : 'Tarif Khusus');
+
+    const newRule: VenuePriceRule = {
+      id: `prule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: autoLabel,
+      enabled: true,
+      courtTarget: ruleAllCourts
+        ? 'all'
+        : courtNames.filter((c) => ruleCourts.includes(c)),
+      dayScope: ruleDayScope,
+      daysOfWeek: ruleDayScope === 'specific_days' ? [...ruleDaysOfWeek] : [],
+      useTimeRange: ruleUseTimeRange,
+      startHour: ruleUseTimeRange ? ruleStartHour : 0,
+      endHour: ruleUseTimeRange
+        ? Math.max(ruleStartHour + 1, ruleEndHour)
+        : 24,
+      hourlyRate: rateNum,
+    };
+
+    onChange({
+      ...settings,
+      priceRules: [...settings.priceRules, newRule],
+    });
+    setRuleLabel('');
+    setRuleHourlyRate('');
+  };
+
+  const handleTogglePriceRule = (id: string) => {
+    onChange({
+      ...settings,
+      priceRules: settings.priceRules.map((r) =>
+        r.id === id ? { ...r, enabled: !r.enabled } : r
+      ),
+    });
+  };
+
+  const handleRemovePriceRule = (id: string) => {
+    onChange({
+      ...settings,
+      priceRules: settings.priceRules.filter((r) => r.id !== id),
     });
   };
 
@@ -651,6 +762,434 @@ export const VenueSettingsView: React.FC<VenueSettingsViewProps> = ({
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               Otomatis memangkas harga per jam saat membuat jadwal Membership baru.
             </p>
+          </div>
+        </div>
+
+        {/* Hari Libur & Aturan Tarif Khusus (Lapangan / Hari / Jam) */}
+        <div className="pt-5 border-t border-slate-900/10 dark:border-white/10 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <IoCalendarOutline className="w-4 h-4 text-[var(--spil-accent-text)] shrink-0" />
+                <span>Harga Hari Libur, Per Lapangan &amp; Range Jam</span>
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Atur daftar tanggal merah dan tarif khusus per lapangan, per hari, atau rentang jam tertentu. Aturan paling spesifik diprioritaskan otomatis di Tambah Jadwal.
+              </p>
+            </div>
+          </div>
+
+          {/* Kalender Hari Libur / Tanggal Merah */}
+          <div className="rounded-xl p-4 bg-white/65 dark:bg-slate-950/40 border border-slate-900/10 dark:border-white/10 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Daftar Tanggal Merah / Hari Libur ({settings.holidayDates.length})
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pilih tanggal libur nasional atau cuti bersama agar tarif Hari Libur berlaku otomatis
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.sundayAsHoliday}
+                onClick={() =>
+                  onChange({
+                    ...settings,
+                    sundayAsHoliday: !settings.sundayAsHoliday,
+                  })
+                }
+                className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  settings.sundayAsHoliday
+                    ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)]'
+                    : 'bg-white/85 dark:bg-slate-950/60 border-slate-900/12 dark:border-white/14 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`w-6 h-3.5 rounded-full p-0.5 flex items-center transition-colors ${
+                    settings.sundayAsHoliday
+                      ? 'bg-[var(--spil-accent)] justify-end'
+                      : 'bg-slate-400/50 dark:bg-slate-600 justify-start'
+                  }`}
+                >
+                  <span className="w-2.5 h-2.5 rounded-full bg-white shadow-sm" />
+                </span>
+                <span>Hari Minggu = Hari Libur</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
+              <GlassMultiDatePicker
+                values={settings.holidayDates}
+                onChange={(nextDates) =>
+                  onChange({ ...settings, holidayDates: nextDates })
+                }
+                placeholder="Pilih tanggal hari libur..."
+                ariaLabel="Pilih tanggal hari libur"
+              />
+
+              <div className="flex flex-wrap items-center gap-1.5 min-h-[42px]">
+                {settings.holidayDates.length === 0 ? (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {settings.sundayAsHoliday
+                      ? 'Setiap hari Minggu otomatis dihitung Hari Libur.'
+                      : 'Belum ada tanggal merah tambahan.'}
+                  </span>
+                ) : (
+                  settings.holidayDates.map((iso) => (
+                    <span
+                      key={iso}
+                      className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 rounded-lg text-[11px] font-mono-tabular font-semibold bg-amber-500/15 border border-amber-500/35 text-amber-800 dark:text-amber-300"
+                    >
+                      <span>{formatTanggalPendek(iso)}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...settings,
+                            holidayDates: settings.holidayDates.filter(
+                              (d) => d !== iso
+                            ),
+                          })
+                        }
+                        aria-label={`Hapus hari libur ${iso}`}
+                        className="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                      >
+                        <IoCloseOutline className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Builder & Daftar Aturan Tarif Khusus */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Form Tambah Aturan Tarif */}
+            <div className="lg:col-span-6 rounded-xl p-4 bg-white/65 dark:bg-slate-950/40 border border-slate-900/10 dark:border-white/10 space-y-3.5">
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Tambah Aturan Tarif Khusus
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Nama Aturan (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={ruleLabel}
+                    onChange={(e) => setRuleLabel(e.target.value)}
+                    placeholder="Mis. Prime Time Malam / Libur"
+                    className="w-full px-3 py-2 rounded-xl text-xs bg-white/90 dark:bg-slate-950/60 border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--spil-accent)]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Tarif per Jam (Rp)
+                  </label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
+                      Rp
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={ruleHourlyRate}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/[^\d]/g, '');
+                        setRuleHourlyRate(
+                          digits
+                            ? new Intl.NumberFormat('id-ID').format(
+                                Number(digits)
+                              )
+                            : ''
+                        );
+                      }}
+                      placeholder="90.000"
+                      className="w-full pl-8 pr-12 py-2 rounded-xl text-xs font-mono-tabular bg-white/90 dark:bg-slate-950/60 border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--spil-accent)]"
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-slate-500">
+                      /jam
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Target Lapangan */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                    Target Lapangan
+                  </span>
+                  <div className="inline-flex p-0.5 rounded-lg bg-white/90 dark:bg-slate-950/60 border border-slate-900/10 dark:border-white/10">
+                    {[
+                      { id: true, label: 'Semua Lapangan' },
+                      { id: false, label: 'Pilih Lapangan' },
+                    ].map((opt) => (
+                      <button
+                        key={String(opt.id)}
+                        type="button"
+                        onClick={() => setRuleAllCourts(opt.id)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          ruleAllCourts === opt.id
+                            ? 'bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] font-semibold'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {!ruleAllCourts && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {courtNames.map((court) => {
+                      const active = ruleCourts.includes(court);
+                      return (
+                        <button
+                          key={court}
+                          type="button"
+                          onClick={() => toggleRuleCourt(court)}
+                          className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer truncate ${
+                            active
+                              ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)] font-semibold'
+                              : 'bg-white/85 dark:bg-slate-950/55 border-slate-900/10 dark:border-white/12 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {court}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Target Hari */}
+              <div className="space-y-2">
+                <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  Berlaku Pada Hari
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'Semua Hari' },
+                      { id: 'holiday', label: 'Hari Libur' },
+                      { id: 'specific_days', label: 'Hari Tertentu' },
+                    ] as const
+                  ).map((scope) => {
+                    const active = ruleDayScope === scope.id;
+                    return (
+                      <button
+                        key={scope.id}
+                        type="button"
+                        onClick={() => setRuleDayScope(scope.id)}
+                        className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)] font-semibold'
+                            : 'bg-white/85 dark:bg-slate-950/55 border-slate-900/10 dark:border-white/12 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {scope.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {ruleDayScope === 'specific_days' && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {MEMBERSHIP_DAYS.map((day) => {
+                      const active = ruleDaysOfWeek.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => toggleRuleDay(day)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--spil-accent)] border-[var(--spil-accent)] text-[var(--spil-accent-fg)] font-semibold'
+                              : 'bg-white/85 dark:bg-slate-950/55 border-slate-900/10 dark:border-white/12 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {day}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Rentang Jam */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                    Rentang Jam Berlaku
+                  </span>
+                  <div className="inline-flex p-0.5 rounded-lg bg-white/90 dark:bg-slate-950/60 border border-slate-900/10 dark:border-white/10">
+                    {[
+                      { id: false, label: 'Sepanjang Hari' },
+                      { id: true, label: 'Range Jam Tertentu' },
+                    ].map((opt) => (
+                      <button
+                        key={String(opt.id)}
+                        type="button"
+                        onClick={() => setRuleUseTimeRange(opt.id)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          ruleUseTimeRange === opt.id
+                            ? 'bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] font-semibold'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {ruleUseTimeRange && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <span className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">
+                        Mulai Jam
+                      </span>
+                      <GlassDropdown
+                        value={String(ruleStartHour)}
+                        options={ruleStartHourOptions}
+                        onChange={(val) => {
+                          const s = Number(val);
+                          setRuleStartHour(s);
+                          if (ruleEndHour <= s) {
+                            setRuleEndHour(Math.min(24, s + 1));
+                          }
+                        }}
+                        ariaLabel="Jam mulai tarif khusus"
+                        buttonClassName="py-1.5 text-xs font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">
+                        Sampai Jam
+                      </span>
+                      <GlassDropdown
+                        value={String(ruleEndHour)}
+                        options={ruleEndHourOptions}
+                        onChange={(val) => setRuleEndHour(Number(val))}
+                        ariaLabel="Jam selesai tarif khusus"
+                        buttonClassName="py-1.5 text-xs font-mono-tabular"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleAddPriceRule}
+                disabled={
+                  !Number(ruleHourlyRate.replace(/[^\d]/g, '')) ||
+                  (!ruleAllCourts && ruleCourts.length === 0) ||
+                  (ruleDayScope === 'specific_days' &&
+                    ruleDaysOfWeek.length === 0)
+                }
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] hover:opacity-90 disabled:opacity-40 transition-opacity cursor-pointer"
+              >
+                <IoAddOutline className="w-4 h-4" />
+                <span>Simpan Aturan Tarif</span>
+              </button>
+            </div>
+
+            {/* Daftar Aturan Tarif Aktif */}
+            <div className="lg:col-span-6 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Daftar Aturan Tarif ({settings.priceRules.length})
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Tarif normal: {formatRupiah(settings.hourlyRate)}/jam
+                </span>
+              </div>
+
+              {settings.priceRules.length === 0 ? (
+                <div className="rounded-xl p-5 bg-white/50 dark:bg-slate-950/30 border border-dashed border-slate-900/15 dark:border-white/15 text-xs text-slate-500 dark:text-slate-400 text-center">
+                  Belum ada aturan tarif khusus. Semua lapangan, hari, dan jam menggunakan tarif normal.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[340px] overflow-y-auto pr-0.5">
+                  {settings.priceRules.map((rule) => {
+                    const courtDesc =
+                      rule.courtTarget === 'all'
+                        ? 'Semua Lapangan'
+                        : rule.courtTarget.join(', ');
+                    const dayDesc =
+                      rule.dayScope === 'holiday'
+                        ? 'Hari Libur / Tgl Merah'
+                        : rule.dayScope === 'specific_days'
+                          ? (rule.daysOfWeek ?? []).join(', ') || 'Hari Khusus'
+                          : 'Semua Hari';
+                    const timeDesc = rule.useTimeRange
+                      ? `${formatHourLabel(rule.startHour ?? settings.openHour)}–${formatHourLabel(rule.endHour ?? settings.closeHour)}`
+                      : 'Sepanjang Jam Operasional';
+                    return (
+                      <div
+                        key={rule.id}
+                        className={`rounded-xl p-3 border transition-colors ${
+                          rule.enabled
+                            ? 'bg-white/85 dark:bg-slate-950/55 border-slate-900/12 dark:border-white/14'
+                            : 'bg-white/45 dark:bg-slate-950/25 border-slate-900/8 dark:border-white/8 opacity-65'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                {rule.label}
+                              </span>
+                              <span className="text-xs font-mono-tabular font-bold text-[var(--spil-accent-text)]">
+                                {formatRupiah(rule.hourlyRate)}/jam
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-1">
+                              {courtDesc} · {dayDesc} · {timeDesc}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={rule.enabled}
+                              aria-label={`Aktifkan ${rule.label}`}
+                              onClick={() => handleTogglePriceRule(rule.id)}
+                              className={`inline-flex w-9 h-5 rounded-full p-0.5 items-center transition-colors cursor-pointer ${
+                                rule.enabled
+                                  ? 'bg-[var(--spil-accent)] justify-end'
+                                  : 'bg-slate-400/50 dark:bg-slate-600 justify-start'
+                              }`}
+                            >
+                              <span className="w-4 h-4 rounded-full bg-white shadow-sm" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemovePriceRule(rule.id)}
+                              aria-label={`Hapus aturan ${rule.label}`}
+                              className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                            >
+                              <IoTrashOutline className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 

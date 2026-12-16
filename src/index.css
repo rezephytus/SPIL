@@ -20,10 +20,10 @@
 .dark {
   --spil-accent-fg: #0f172a;
   --spil-accent-text: #35b2ef;
-  --spil-glass-bg: rgba(2, 6, 23, 0.58);
-  --spil-glass-bar-bg: rgba(2, 6, 23, 0.65);
-  --spil-glass-modal-bg: rgba(2, 6, 23, 0.8);
-  --spil-glass-tile-bg: rgba(15, 23, 42, 0.68);
+  --spil-glass-bg: rgba(19, 33, 61, 0.62);
+  --spil-glass-bar-bg: rgba(17, 30, 56, 0.72);
+  --spil-glass-modal-bg: rgba(16, 28, 52, 0.86);
+  --spil-glass-tile-bg: rgba(26, 44, 78, 0.72);
 }
 
 @layer base {

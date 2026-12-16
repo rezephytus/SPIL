@@ -81,11 +81,26 @@ export const DEFAULT_VENUE_PAYMENT_OPTIONS: string[] = [
   'Via AYO Indonesia',
 ];
 
-export type ScheduleType = 'regular' | 'membership' | 'internal';
+export type ScheduleType = 'regular' | 'membership' | 'free' | 'internal';
 
 export type DiscountType = 'nominal' | 'percent';
 
 export type DiscountScope = 'per_hour' | 'total';
+
+export type PriceRuleDayScope = 'all' | 'holiday' | 'specific_days';
+
+export interface VenuePriceRule {
+  id: string;
+  label: string;
+  enabled: boolean;
+  courtTarget: 'all' | string[];
+  dayScope: PriceRuleDayScope;
+  daysOfWeek?: string[];
+  useTimeRange: boolean;
+  startHour?: number;
+  endHour?: number;
+  hourlyRate: number;
+}
 
 export interface VenueDiscountPreset {
   id: string;
@@ -106,6 +121,9 @@ export interface VenueSettings {
   membershipDiscountType: DiscountType;
   membershipDiscountValue: number; // Per-hour discount for Membership
   discountPresets: VenueDiscountPreset[];
+  holidayDates: string[]; // YYYY-MM-DD
+  sundayAsHoliday: boolean;
+  priceRules: VenuePriceRule[];
 }
 
 export const DEFAULT_VENUE_DISCOUNT_PRESETS: VenueDiscountPreset[] = [
@@ -135,6 +153,9 @@ export const DEFAULT_VENUE_SETTINGS: VenueSettings = {
   membershipDiscountType: 'nominal',
   membershipDiscountValue: 10000,
   discountPresets: DEFAULT_VENUE_DISCOUNT_PRESETS,
+  holidayDates: [],
+  sundayAsHoliday: false,
+  priceRules: [],
 };
 
 export interface ScheduleExcludedSlot {
@@ -149,6 +170,13 @@ export interface ScheduleSlotContext {
   timeSlot: string;
 }
 
+export interface InvoiceExtraItem {
+  id: string;
+  category: string; // e.g., 'Minuman', 'Shuttlecock', 'Perlengkapan'
+  name: string; // e.g., 'Teh Pucuk 350ml 1', 'SG Gold @1 Slop'
+  amount: number;
+}
+
 export interface ScheduleBooking {
   id: string;
   scheduleType: ScheduleType;
@@ -157,6 +185,7 @@ export interface ScheduleBooking {
   membershipDays?: string[]; // e.g. ['Senin', 'Rabu']
   bookerName: string;
   clubName: string; // '' when empty, rendered as '-' in reports
+  customerPhone?: string;
   courts: string[];
   timeSlots: string[];
   courtTimeSlots?: Record<string, string[]>;
@@ -169,6 +198,8 @@ export interface ScheduleBooking {
   discountNote?: string;
   amount: number;
   notes: string;
+  invoiceItems?: InvoiceExtraItem[];
+  invoiceExtraNote?: string;
   createdAt: number;
 }
 
@@ -219,10 +250,14 @@ export const DEFAULT_USER_PROFILE: UserProfile = {
 };
 
 export type StaffRole =
+  | 'Owner'
   | 'Manager'
+  | 'Staff'
+  | 'Admin'
   | 'Kasir'
-  | 'Operator Lapangan'
-  | 'Kebersihan & Maintenance';
+  | 'Parkir'
+  | 'Maintenance'
+  | 'Kebersihan';
 
 export type StaffShift =
   | 'Pagi (08:00 - 15:00)'
@@ -242,10 +277,14 @@ export interface StaffMember {
 }
 
 export const STAFF_ROLES: StaffRole[] = [
+  'Owner',
   'Manager',
+  'Staff',
+  'Admin',
   'Kasir',
-  'Operator Lapangan',
-  'Kebersihan & Maintenance',
+  'Parkir',
+  'Maintenance',
+  'Kebersihan',
 ];
 
 export const STAFF_SHIFTS: StaffShift[] = [
@@ -253,6 +292,150 @@ export const STAFF_SHIFTS: StaffShift[] = [
   'Sore (15:00 - 22:00)',
   'Full Day',
 ];
+
+export type RolePermissionKey =
+  | 'view_finance'
+  | 'export_report'
+  | 'view_schedule'
+  | 'manage_schedule'
+  | 'view_invoice'
+  | 'view_customers'
+  | 'manage_template'
+  | 'manage_staff'
+  | 'manage_venue'
+  | 'manage_backup';
+
+export type RolePermissions = Record<RolePermissionKey, boolean>;
+
+export type RolePermissionsMap = Record<StaffRole, RolePermissions>;
+
+export interface RolePermissionDefinition {
+  key: RolePermissionKey;
+  label: string;
+  description: string;
+}
+
+export const ROLE_PERMISSION_DEFINITIONS: RolePermissionDefinition[] = [
+  {
+    key: 'view_finance',
+    label: 'Ringkasan Keuangan (Home)',
+    description: 'Melihat grafik pemasukan, pengeluaran, dan cashflow venue.',
+  },
+  {
+    key: 'export_report',
+    label: 'Export & Cetak Laporan',
+    description: 'Mengunduh laporan mingguan atau bulanan (PDF, Excel, CSV, PNG).',
+  },
+  {
+    key: 'view_schedule',
+    label: 'Lihat Jadwal Lapangan',
+    description: 'Membuka kalender dan melihat daftar booking slot lapangan.',
+  },
+  {
+    key: 'manage_schedule',
+    label: 'Buat & Ubah Jadwal',
+    description: 'Menambah booking baru, edit jadwal, dan reschedule slot.',
+  },
+  {
+    key: 'view_invoice',
+    label: 'Menu Invoice',
+    description: 'Melihat tagihan Membership & Regular, menandai lunas, dan cetak PDF.',
+  },
+  {
+    key: 'view_customers',
+    label: 'Menu Pelanggan',
+    description: 'Melihat data pelanggan, kontak, dan riwayat transaksi.',
+  },
+  {
+    key: 'manage_template',
+    label: 'Template Report',
+    description: 'Mengatur kop laporan, format cetak, dan upload template.',
+  },
+  {
+    key: 'manage_staff',
+    label: 'Staff Management',
+    description: 'Mengelola daftar staf, jabatan, shift, dan status aktif.',
+  },
+  {
+    key: 'manage_venue',
+    label: 'Venue Management',
+    description: 'Mengatur jumlah lapangan, jam operasional, tarif, dan diskon.',
+  },
+  {
+    key: 'manage_backup',
+    label: 'Backup & Restore',
+    description: 'Mencadangkan, memulihkan, atau menghapus data aplikasi.',
+  },
+];
+
+function createPermissionSet(
+  enabled: RolePermissionKey[]
+): RolePermissions {
+  return {
+    view_finance: enabled.includes('view_finance'),
+    export_report: enabled.includes('export_report'),
+    view_schedule: enabled.includes('view_schedule'),
+    manage_schedule: enabled.includes('manage_schedule'),
+    view_invoice: enabled.includes('view_invoice'),
+    view_customers: enabled.includes('view_customers'),
+    manage_template: enabled.includes('manage_template'),
+    manage_staff: enabled.includes('manage_staff'),
+    manage_venue: enabled.includes('manage_venue'),
+    manage_backup: enabled.includes('manage_backup'),
+  };
+}
+
+export const ALL_ROLE_PERMISSION_KEYS: RolePermissionKey[] =
+  ROLE_PERMISSION_DEFINITIONS.map((item) => item.key);
+
+export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsMap = {
+  Owner: createPermissionSet(ALL_ROLE_PERMISSION_KEYS),
+  Manager: createPermissionSet([
+    'view_finance',
+    'export_report',
+    'view_schedule',
+    'manage_schedule',
+    'view_invoice',
+    'view_customers',
+    'manage_template',
+    'manage_staff',
+    'manage_venue',
+  ]),
+  Admin: createPermissionSet([
+    'view_finance',
+    'export_report',
+    'view_schedule',
+    'manage_schedule',
+    'view_invoice',
+    'view_customers',
+    'manage_template',
+  ]),
+  Kasir: createPermissionSet([
+    'view_finance',
+    'view_schedule',
+    'manage_schedule',
+    'view_invoice',
+    'view_customers',
+  ]),
+  Staff: createPermissionSet([
+    'view_schedule',
+    'manage_schedule',
+    'view_customers',
+  ]),
+  Parkir: createPermissionSet(['view_schedule']),
+  Maintenance: createPermissionSet(['view_schedule']),
+  Kebersihan: createPermissionSet(['view_schedule']),
+};
+
+export function getEffectiveRolePermissions(
+  map: RolePermissionsMap,
+  role: StaffRole
+): RolePermissions {
+  if (role === 'Owner') {
+    return DEFAULT_ROLE_PERMISSIONS.Owner;
+  }
+  return map[role] ?? DEFAULT_ROLE_PERMISSIONS[role];
+}
 
 export type UploadedFormulaRole =
   | 'total_income'
@@ -334,12 +517,16 @@ export interface UploadedTemplatePreviewCell {
   formula?: string;
 }
 
+export type UploadedTemplateSource = 'template_upload' | 'booking_upload';
+
 export interface UploadedReportTemplate {
   id: string;
   fileName: string;
   fileSize: number;
   fileExt: string;
   uploadedAt: number;
+  source?: UploadedTemplateSource;
+  importedRecordCount?: number;
   enabled: boolean;
   lockOriginalLayout: boolean;
   workbookBase64: string;
@@ -378,29 +565,45 @@ export interface ReportTemplateSettings {
   showSignatures: boolean;
   signatureLeftLabel: string;
   signatureRightLabel: string;
+  weeklyTemplateLibrary?: UploadedReportTemplate[];
+  monthlyTemplateLibrary?: UploadedReportTemplate[];
+  selectedWeeklyTemplateId?: string | null;
+  selectedMonthlyTemplateId?: string | null;
   weeklyUploadedTemplate?: UploadedReportTemplate | null;
   monthlyUploadedTemplate?: UploadedReportTemplate | null;
   uploadedTemplate?: UploadedReportTemplate | null;
+  invoiceLogoDataUrl?: string;
+  invoiceHallName?: string;
+  invoiceFooterText?: string;
+  freeBookHighlightColor?: string;
 }
 
 export const DEFAULT_REPORT_TEMPLATE: ReportTemplateSettings = {
-  headerTitle: 'SPIL — Laporan Keuangan & Jadwal',
-  subHeaderText: 'Rekap Operasional & Pendapatan Lapangan',
-  venueAddress: 'Jl. Gelora Olahraga No. 12, Indonesia',
+  headerTitle: 'LAPORAN PEMAKAIAN DAN PENDAPATAN LAPANGAN',
+  subHeaderText: 'Rekap Pemakaian Lapangan & Pendapatan Operasional',
+  venueAddress: 'Tangerang, Indonesia',
   footerNote: 'Dokumen dicetak resmi melalui sistem pencatatan SPIL.',
   defaultRangeMode: 'monthly',
   defaultFormat: 'pdf',
   defaultPaperSize: 'a4',
-  defaultOrientation: 'portrait',
+  defaultOrientation: 'landscape',
   includeSummaryCards: true,
   includeTransactions: true,
   includeSchedules: true,
   includeDiscountDetails: true,
-  showSignatures: false,
-  signatureLeftLabel: 'Dibuat Oleh (Admin)',
-  signatureRightLabel: 'Disetujui Oleh (Owner)',
+  showSignatures: true,
+  signatureLeftLabel: 'Admin Operasional',
+  signatureRightLabel: 'Dibuat Oleh,',
+  weeklyTemplateLibrary: [],
+  monthlyTemplateLibrary: [],
+  selectedWeeklyTemplateId: null,
+  selectedMonthlyTemplateId: null,
   weeklyUploadedTemplate: null,
   monthlyUploadedTemplate: null,
   uploadedTemplate: null,
+  invoiceLogoDataUrl: '',
+  invoiceHallName: '',
+  invoiceFooterText: '',
+  freeBookHighlightColor: '#FEE2E2',
 };
 

@@ -1,13 +1,14 @@
 import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import {
   DiscountScope,
+  InvoiceExtraItem,
   ReportTemplateSettings,
   ScheduleBooking,
   UserProfile,
   VenueSettings,
 } from '../types/spil';
 import {
+  calculateCourtDatePrice,
   computeNetHourlyRate,
   countMembershipSessionDays,
   formatBookingDiscount,
@@ -15,17 +16,26 @@ import {
   formatRupiah,
   formatTanggal,
   getBookingActiveSlotsForDateCourt,
+  getIndonesianWeekday,
   getLocalIsoDate,
 } from './format';
 
 export interface InvoiceLineItem {
   court: string;
+  courtDisplay: string;
   slots: string[];
+  timeRangeDot: string;
   hoursPerSession: number;
   sessionDays: number;
   totalHours: number;
   unitRate: number;
   lineGross: number;
+}
+
+export interface InvoiceExtraCategoryGroup {
+  category: string;
+  items: InvoiceExtraItem[];
+  subtotal: number;
 }
 
 export interface ComputedInvoice {
@@ -34,6 +44,9 @@ export interface ComputedInvoice {
   category: 'membership' | 'regular';
   issueDate: string;
   periodLabel: string;
+  playDateLongLabel: string;
+  orderDateLongLabel: string;
+  paymentStatusDetailLabel: string;
   sessionDays: number;
   totalHours: number;
   hourlyRate: number;
@@ -41,6 +54,10 @@ export interface ComputedInvoice {
   discountAmount: number;
   discountLabel: string;
   discountNote: string;
+  courtTotal: number;
+  extraItems: InvoiceExtraItem[];
+  extraGroups: InvoiceExtraCategoryGroup[];
+  extraTotal: number;
   totalAmount: number;
   isPaid: boolean;
   isRescheduleTransfer: boolean;
@@ -57,31 +74,138 @@ export function buildCustomerKey(
   return `${normName}::${normClub}`;
 }
 
+export function formatRpDotInvoice(amount: number): string {
+  const abs = Math.abs(Math.round(amount));
+  const formatted = new Intl.NumberFormat('id-ID').format(abs);
+  return amount < 0 ? `-Rp. ${formatted}` : `Rp. ${formatted}`;
+}
+
+export function formatLongDateWithWeekday(isoDate: string): string {
+  if (!isoDate) return '-';
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return isoDate;
+  const date = new Date(parts[0], parts[1] - 1, parts[2]);
+  const weekday = getIndonesianWeekday(isoDate);
+  const datePart = new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  }).format(date);
+  return weekday ? `${weekday}, ${datePart}` : datePart;
+}
+
+function formatShortPaidDate(isoDate: string): string {
+  if (!isoDate) return '-';
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return isoDate;
+  const date = new Date(parts[0], parts[1] - 1, parts[2]);
+  return new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
+function formatCourtNameClean(court: string): string {
+  const m = court.trim().match(/^(lapangan|court)\s*0*(\d+)$/i);
+  if (m) return `Lapangan ${Number(m[2])}`;
+  return court.trim();
+}
+
+function formatSlotsRangeDot(slots: string[]): string {
+  if (slots.length === 0) return '-';
+  const parsed: [number, number][] = [];
+  for (const s of slots) {
+    const m = s.match(/(\d{1,2})[.:](\d{2})\s*[-–—]\s*(\d{1,2})[.:](\d{2})/);
+    if (m) {
+      parsed.push([
+        Number(m[1]) * 60 + Number(m[2]),
+        Number(m[3]) * 60 + Number(m[4]),
+      ]);
+    }
+  }
+  if (parsed.length === 0) return slots.join(', ').replace(/:/g, '.');
+  parsed.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const [s, e] of parsed) {
+    const last = merged[merged.length - 1];
+    if (last && s <= last[1]) {
+      last[1] = Math.max(last[1], e);
+    } else {
+      merged.push([s, e]);
+    }
+  }
+  const fmt = (mins: number) =>
+    `${String(Math.floor(mins / 60)).padStart(2, '0')}.${String(mins % 60).padStart(2, '0')}`;
+  return merged.map(([s, e]) => `${fmt(s)} - ${fmt(e)}`).join(', ');
+}
+
+export function getHallInitials(hallName: string): string {
+  const words = hallName
+    .trim()
+    .split(/\s+/)
+    .filter((w) => /[a-zA-Z0-9]/.test(w));
+  if (words.length === 0) return 'SP';
+  if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
+  return words
+    .slice(0, 4)
+    .map((w) => w[0].toUpperCase())
+    .join('');
+}
+
 function buildInvoiceNumber(
   booking: ScheduleBooking,
   category: 'membership' | 'regular',
-  seqIndex: number
+  seqIndex: number,
+  hallName: string
 ): string {
-  const prefix = category === 'membership' ? 'INV-MBR' : 'INV-REG';
-  const datePart =
-    category === 'membership'
-      ? (booking.membershipMonth || booking.playDate.slice(0, 7)).replace(
-          /-/g,
-          ''
-        )
-      : booking.playDate.replace(/-/g, '');
+  const initials = getHallInitials(hallName);
+  const refIso =
+    booking.playDate && /^\d{4}-\d{2}-\d{2}$/.test(booking.playDate)
+      ? booking.playDate
+      : getLocalIsoDate();
+  const [yyyy, mm, dd] = refIso.split('-');
+  const typeCode = category === 'membership' ? 'M' : 'R';
   const seqStr = String(seqIndex + 1).padStart(3, '0');
-  const tail = booking.id
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .slice(-3)
-    .toUpperCase();
-  return `${prefix}-${datePart}-${seqStr}${tail ? `-${tail}` : ''}`;
+  return `INV/${initials}-${mm}/${typeCode}/${dd}${yyyy}/${seqStr}`;
+}
+
+export function groupExtraItems(
+  items: InvoiceExtraItem[]
+): InvoiceExtraCategoryGroup[] {
+  const map = new Map<string, InvoiceExtraItem[]>();
+  for (const item of items) {
+    const cat = item.category.trim() || 'Tambahan';
+    const existing = map.get(cat);
+    if (existing) {
+      existing.push(item);
+    } else {
+      map.set(cat, [item]);
+    }
+  }
+  return Array.from(map.entries()).map(([category, groupItems]) => ({
+    category,
+    items: groupItems,
+    subtotal: groupItems.reduce((sum, it) => sum + Math.max(0, it.amount), 0),
+  }));
+}
+
+export function resolveInvoiceHallName(
+  venueSettings: VenueSettings,
+  reportTemplate?: ReportTemplateSettings
+): string {
+  return (
+    reportTemplate?.invoiceHallName?.trim() ||
+    venueSettings.venueName?.trim() ||
+    'SPIL Arena'
+  );
 }
 
 export function buildInvoiceFromBooking(
   booking: ScheduleBooking,
   venueSettings: VenueSettings,
-  seqIndex = 0
+  seqIndex = 0,
+  hallNameOverride?: string
 ): ComputedInvoice {
   const category: 'membership' | 'regular' =
     booking.scheduleType === 'membership' ? 'membership' : 'regular';
@@ -108,15 +232,34 @@ export function buildInvoiceFromBooking(
         : (booking.courtTimeSlots?.[court] ?? booking.timeSlots);
     const hoursPerSession = activeSlots.length * slotHours;
     const totalHours = hoursPerSession * sessionDays;
-    const lineGross = Math.round(hourlyRate * totalHours);
+
+    const dynamicLine =
+      category === 'regular' && booking.playDate
+        ? calculateCourtDatePrice({
+            venue: venueSettings,
+            isoDate: booking.playDate,
+            courts: [court],
+            activeCourtSlots: { [court]: activeSlots },
+            scheduleType: 'regular',
+          })
+        : null;
+    const lineGross = dynamicLine
+      ? dynamicLine.grossAmount
+      : Math.round(hourlyRate * totalHours);
+    const unitRate =
+      dynamicLine && dynamicLine.totalHours > 0
+        ? Math.round(dynamicLine.grossAmount / dynamicLine.totalHours)
+        : hourlyRate;
 
     return {
       court,
+      courtDisplay: formatCourtNameClean(court),
       slots: activeSlots,
+      timeRangeDot: formatSlotsRangeDot(activeSlots),
       hoursPerSession,
       sessionDays,
       totalHours,
-      unitRate: hourlyRate,
+      unitRate,
       lineGross,
     };
   });
@@ -176,17 +319,24 @@ export function buildInvoiceFromBooking(
     }
   }
 
-  let totalAmount = 0;
+  let courtTotal = 0;
   if (isRescheduleTransfer) {
-    totalAmount = 0;
+    courtTotal = 0;
   } else if (booking.amount > 0) {
-    totalAmount = booking.amount;
-    if (subtotal > totalAmount && discountAmount === 0) {
-      discountAmount = subtotal - totalAmount;
+    courtTotal = booking.amount;
+    if (subtotal > courtTotal && discountAmount === 0) {
+      discountAmount = subtotal - courtTotal;
     }
   } else {
-    totalAmount = Math.max(0, subtotal - discountAmount);
+    courtTotal = Math.max(0, subtotal - discountAmount);
   }
+
+  const extraItems = Array.isArray(booking.invoiceItems)
+    ? booking.invoiceItems
+    : [];
+  const extraGroups = groupExtraItems(extraItems);
+  const extraTotal = extraGroups.reduce((sum, g) => sum + g.subtotal, 0);
+  const totalAmount = courtTotal + extraTotal;
 
   const issueDate =
     booking.createdAt > 0
@@ -206,14 +356,28 @@ export function buildInvoiceFromBooking(
         }`
       : formatTanggal(booking.playDate);
 
+  const playDateLongLabel =
+    category === 'membership'
+      ? `Membership ${periodLabel}`
+      : formatLongDateWithWeekday(booking.playDate);
+
+  const orderDateLongLabel = formatLongDateWithWeekday(issueDate);
   const isPaid = Boolean(booking.paymentDate && booking.paymentDate.trim());
+  const paymentStatusDetailLabel = isPaid
+    ? `Lunas pada ${formatShortPaidDate(booking.paymentDate)}`
+    : 'Belum Lunas';
+
+  const hallName = hallNameOverride?.trim() || venueSettings.venueName || 'SPIL Arena';
 
   return {
-    invoiceNumber: buildInvoiceNumber(booking, category, seqIndex),
+    invoiceNumber: buildInvoiceNumber(booking, category, seqIndex, hallName),
     booking,
     category,
     issueDate,
     periodLabel,
+    playDateLongLabel,
+    orderDateLongLabel,
+    paymentStatusDetailLabel,
     sessionDays,
     totalHours,
     hourlyRate,
@@ -221,6 +385,10 @@ export function buildInvoiceFromBooking(
     discountAmount,
     discountLabel,
     discountNote,
+    courtTotal,
+    extraItems,
+    extraGroups,
+    extraTotal,
     totalAmount,
     isPaid,
     isRescheduleTransfer,
@@ -231,55 +399,73 @@ export function buildInvoiceFromBooking(
 
 export function buildInvoiceSummaryText(
   invoice: ComputedInvoice,
-  venueSettings: VenueSettings
+  venueSettings: VenueSettings,
+  reportTemplate?: ReportTemplateSettings,
+  customerPhone?: string
 ): string {
   const { booking } = invoice;
-  const venueName = venueSettings.venueName || 'SPIL Arena';
-  const lineTexts = invoice.lines.map(
-    (line) =>
-      `• ${line.court}: ${line.slots.join(', ')} (${line.totalHours} jam) — ${formatRupiah(line.lineGross)}`
-  );
+  const hallName = resolveInvoiceHallName(venueSettings, reportTemplate);
+  const resolvedPhone = customerPhone?.trim() || booking.customerPhone?.trim() || '-';
+
+  const courtLines = invoice.lines.map((line) => {
+    const lineAmount =
+      invoice.lines.length === 1
+        ? invoice.courtTotal
+        : line.lineGross;
+    return `- ${invoice.playDateLongLabel} | ${line.courtDisplay} | ${line.timeRangeDot} | ${invoice.paymentStatusDetailLabel} — ${formatRpDotInvoice(lineAmount)}`;
+  });
 
   const parts = [
-    `*INVOICE ${invoice.category === 'membership' ? 'MEMBERSHIP' : 'REGULAR BOOK'} — ${venueName}*`,
-    `No. Invoice: ${invoice.invoiceNumber}`,
-    `Status: ${invoice.paymentStatusLabel}`,
-    `Pemesan: ${booking.bookerName}${booking.clubName.trim() ? ` (${booking.clubName.trim()})` : ''}`,
-    `Jadwal: ${invoice.periodLabel}`,
+    `*INVOICE — ${hallName}*`,
+    invoice.invoiceNumber,
+    `Nama Pemesan : ${booking.bookerName}`,
+    `Nama Klub : ${booking.clubName.trim() || '-'}`,
+    `No. Telepon : ${resolvedPhone}`,
+    `Tgl. Pemesanan : ${invoice.orderDateLongLabel}`,
     '',
-    '*Rincian Lapangan:*',
-    ...lineTexts,
-    '',
-    `Subtotal: ${formatRupiah(invoice.subtotal)}`,
+    '*Rincian Pembayaran:*',
+    ...courtLines,
+    `*Total Biaya Sewa Lapangan: ${formatRpDotInvoice(invoice.courtTotal)}*`,
   ];
 
-  if (invoice.discountAmount > 0) {
+  for (const grp of invoice.extraGroups) {
+    parts.push('', `- *${grp.category}*`);
+    for (const item of grp.items) {
+      parts.push(`  • ${item.name} — ${formatRpDotInvoice(item.amount)}`);
+    }
     parts.push(
-      `Diskon${invoice.discountLabel ? ` (${invoice.discountLabel})` : ''}: -${formatRupiah(invoice.discountAmount)}`
+      `*Total Pembelian ${grp.category}: ${formatRpDotInvoice(grp.subtotal)}*`
     );
   }
 
-  parts.push(`*Total Tagihan: ${formatRupiah(invoice.totalAmount)}*`);
-  parts.push(
-    `Metode: ${booking.paymentMethod || '-'}${
-      booking.paymentDate
-        ? ` · Dibayar ${formatTanggal(booking.paymentDate)}`
-        : ''
-    }`
-  );
+  parts.push('', `*Total Pembayaran: ${formatRpDotInvoice(invoice.totalAmount)}*`);
 
-  if (booking.notes.trim()) {
-    parts.push(`Catatan: ${booking.notes.trim()}`);
+  if (booking.invoiceExtraNote?.trim()) {
+    parts.push(`_${booking.invoiceExtraNote.trim()}_`);
   }
 
   return parts.join('\n');
+}
+
+function getCourtLineDisplayAmount(
+  invoice: ComputedInvoice,
+  line: InvoiceLineItem
+): number {
+  if (invoice.lines.length === 1) {
+    return invoice.courtTotal;
+  }
+  if (invoice.subtotal > 0) {
+    return Math.round((line.lineGross / invoice.subtotal) * invoice.courtTotal);
+  }
+  return line.lineGross;
 }
 
 export function downloadBookingInvoicePdf(
   invoice: ComputedInvoice,
   venueSettings: VenueSettings,
   reportTemplate: ReportTemplateSettings,
-  userProfile: UserProfile
+  _userProfile?: UserProfile,
+  customerPhone?: string
 ): void {
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -288,285 +474,292 @@ export function downloadBookingInvoicePdf(
   });
 
   const pageWidth = doc.internal.pageSize.getWidth();
-  const marginX = 16;
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 14;
+  const rightX = pageWidth - marginX;
   const contentWidth = pageWidth - marginX * 2;
-  const venueName = venueSettings.venueName || 'SPIL Arena';
-  const venueAddress =
-    reportTemplate.venueAddress?.trim() ||
-    'Sistem Pencatatan Income & Jadwal Lapangan';
+  const hallName = resolveInvoiceHallName(venueSettings, reportTemplate);
+  const resolvedPhone =
+    customerPhone?.trim() || invoice.booking.customerPhone?.trim() || '-';
 
-  // Top Accent Header Bar
-  doc.setFillColor(24, 134, 212);
-  doc.rect(0, 0, pageWidth, 4, 'F');
-
-  // Left: Venue Info
-  doc.setTextColor(15, 23, 42);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(17);
-  doc.text(venueName, marginX, 18);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text(venueAddress, marginX, 24);
-  if (userProfile.phone || userProfile.email) {
-    const contactLine = [userProfile.phone, userProfile.email]
-      .filter(Boolean)
-      .join(' · ');
-    doc.text(contactLine, marginX, 29);
+  // Top-left: Uploaded Logo or Styled Hall Branding
+  let topLeftBottomY = 26;
+  const logoDataUrl = reportTemplate.invoiceLogoDataUrl?.trim();
+  if (logoDataUrl && logoDataUrl.startsWith('data:image/')) {
+    try {
+      const props = doc.getImageProperties(logoDataUrl);
+      const maxW = 46;
+      const maxH = 17;
+      const ratio = Math.min(maxW / props.width, maxH / props.height);
+      const drawW = props.width * ratio;
+      const drawH = props.height * ratio;
+      const imgFmt = logoDataUrl.includes('image/png') ? 'PNG' : 'JPEG';
+      doc.addImage(logoDataUrl, imgFmt, marginX, 12, drawW, drawH);
+      topLeftBottomY = Math.max(26, 12 + drawH + 3);
+    } catch {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(18);
+      doc.setTextColor(15, 23, 42);
+      doc.text(hallName, marginX, 20);
+    }
+  } else {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(17);
+    doc.setTextColor(15, 23, 42);
+    doc.text(hallName, marginX, 19);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      reportTemplate.venueAddress?.trim() || 'Sports Venue & Court Booking',
+      marginX,
+      24
+    );
   }
 
-  // Right: INVOICE Title + Badge
-  doc.setTextColor(15, 23, 42);
+  // Top-right: Large INVOICE + Structured Invoice Number
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(20);
-  doc.text('INVOICE', pageWidth - marginX, 18, { align: 'right' });
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.setTextColor(24, 134, 212);
-  doc.text(
-    invoice.category === 'membership' ? 'PAKET MEMBERSHIP' : 'REGULAR BOOK',
-    pageWidth - marginX,
-    24,
-    { align: 'right' }
-  );
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(71, 85, 105);
-  doc.text(`No: ${invoice.invoiceNumber}`, pageWidth - marginX, 29, {
-    align: 'right',
-  });
-
-  // Divider
-  doc.setDrawColor(226, 232, 240);
-  doc.setLineWidth(0.4);
-  doc.line(marginX, 35, pageWidth - marginX, 35);
-
-  // Bill To & Invoice Metadata Box
-  const metaTop = 42;
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(marginX, metaTop, contentWidth, 32, 2.5, 2.5, 'F');
-  doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(marginX, metaTop, contentWidth, 32, 2.5, 2.5, 'S');
-
-  // Left block: Ditagihkan Kepada
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text('DITAGIHKAN KEPADA', marginX + 5, metaTop + 7);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text(invoice.booking.bookerName, marginX + 5, metaTop + 14);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text(
-    invoice.booking.clubName.trim()
-      ? `Klub / Komunitas: ${invoice.booking.clubName.trim()}`
-      : 'Pelanggan Individu',
-    marginX + 5,
-    metaTop + 20
-  );
-  doc.text(`Periode / Jadwal: ${invoice.periodLabel}`, marginX + 5, metaTop + 26);
-
-  // Right block: Info Pembayaran
-  const rightMetaX = marginX + contentWidth / 2 + 8;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text('DETAIL PEMBAYARAN', rightMetaX, metaTop + 7);
+  doc.setFontSize(23);
+  doc.setTextColor(10, 10, 10);
+  doc.text('INVOICE', rightX, 20, { align: 'right' });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.setTextColor(30, 41, 59);
-  doc.text(
-    `Tanggal Terbit: ${formatTanggal(invoice.issueDate)}`,
-    rightMetaX,
-    metaTop + 14
-  );
-  doc.text(
-    `Metode Bayar: ${invoice.booking.paymentMethod || '-'}`,
-    rightMetaX,
-    metaTop + 20
-  );
+  doc.text(invoice.invoiceNumber, rightX, 27, { align: 'right' });
 
-  doc.setFont('helvetica', 'bold');
-  if (invoice.isPaid) {
-    doc.setTextColor(22, 163, 74);
-    doc.text(
-      `Status: LUNAS (${formatTanggal(invoice.booking.paymentDate)})`,
-      rightMetaX,
-      metaTop + 26
-    );
-  } else {
-    doc.setTextColor(217, 119, 6);
-    doc.text('Status: BELUM LUNAS', rightMetaX, metaTop + 26);
-  }
+  // Customer Metadata Block (Aligned Colons)
+  let metaY = Math.max(topLeftBottomY + 5, 34);
+  const labelX = marginX;
+  const colonX = marginX + 28;
+  const valX = marginX + 31;
 
-  // Table Rincian Item
-  const tableRows = invoice.lines.map((line, idx) => [
-    String(idx + 1),
-    line.court,
-    line.slots.join(', '),
-    invoice.category === 'membership'
-      ? `${line.sessionDays} hari (${line.totalHours} jam)`
-      : `${line.totalHours} jam`,
-    line.unitRate > 0 ? formatRupiah(line.unitRate) : '-',
-    formatRupiah(line.lineGross),
-  ]);
-
-  autoTable(doc, {
-    startY: metaTop + 39,
-    margin: { left: marginX, right: marginX },
-    head: [['No', 'Lapangan', 'Jam Main', 'Durasi', 'Tarif/Jam', 'Subtotal']],
-    body: tableRows,
-    theme: 'grid',
-    headStyles: {
-      fillColor: [24, 134, 212],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-      fontSize: 9,
-      halign: 'left',
+  const metaRows: { label: string; value: string; boldValue?: boolean }[] = [
+    {
+      label: 'Nama Pemesan',
+      value: invoice.booking.bookerName || '-',
+      boldValue: true,
     },
-    bodyStyles: {
-      fontSize: 9,
-      textColor: [30, 41, 59],
-      cellPadding: 3.2,
+    {
+      label: 'Nama Klub',
+      value: invoice.booking.clubName.trim() || '-',
     },
-    columnStyles: {
-      0: { halign: 'center', cellWidth: 11 },
-      1: { cellWidth: 30, fontStyle: 'bold' },
-      2: { cellWidth: 50 },
-      3: { halign: 'center', cellWidth: 28 },
-      4: { halign: 'right', cellWidth: 28 },
-      5: { halign: 'right', cellWidth: 31, fontStyle: 'bold' },
+    {
+      label: 'No. Telepon',
+      value: resolvedPhone,
     },
-    alternateRowStyles: {
-      fillColor: [248, 250, 252],
+    {
+      label: 'Tgl. Pemesanan',
+      value: invoice.orderDateLongLabel,
     },
-  });
+  ];
 
-  const docWithAutoTable = doc as jsPDF & {
-    lastAutoTable?: { finalY: number };
-  };
-  const afterTableY = (docWithAutoTable.lastAutoTable?.finalY ?? 120) + 8;
-
-  // Summary Totals Box (Right aligned)
-  const summaryWidth = 78;
-  const summaryX = pageWidth - marginX - summaryWidth;
-  let currentY = afterTableY;
-
-  doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text('Subtotal', summaryX, currentY);
-  doc.setTextColor(15, 23, 42);
-  doc.text(formatRupiah(invoice.subtotal), pageWidth - marginX, currentY, {
-    align: 'right',
-  });
-  currentY += 6;
-
-  if (invoice.discountAmount > 0) {
-    doc.setTextColor(22, 163, 74);
-    const discTitle = invoice.discountLabel
-      ? `Diskon (${invoice.discountLabel})`
-      : 'Diskon';
-    doc.text(discTitle, summaryX, currentY);
-    doc.text(
-      `-${formatRupiah(invoice.discountAmount)}`,
-      pageWidth - marginX,
-      currentY,
-      { align: 'right' }
-    );
-    currentY += 6;
+  for (const row of metaRows) {
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(15, 23, 42);
+    doc.text(row.label, labelX, metaY);
+    doc.text(':', colonX, metaY);
+    doc.setFont('helvetica', row.boldValue ? 'bold' : 'normal');
+    doc.text(row.value, valX, metaY);
+    metaY += 4.8;
   }
 
-  doc.setDrawColor(203, 213, 225);
-  doc.line(summaryX, currentY, pageWidth - marginX, currentY);
-  currentY += 6;
-
-  doc.setFillColor(24, 134, 212);
-  doc.roundedRect(summaryX - 3, currentY - 4.5, summaryWidth + 3, 10, 2, 2, 'F');
+  // Section Heading: Rincian Pembayaran
+  metaY += 5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
-  doc.setTextColor(255, 255, 255);
-  doc.text('TOTAL TAGIHAN', summaryX, currentY + 2);
-  doc.text(
-    formatRupiah(invoice.totalAmount),
-    pageWidth - marginX - 1.5,
-    currentY + 2,
-    { align: 'right' }
-  );
+  doc.setTextColor(10, 10, 10);
+  doc.text('Rincian Pembayaran', marginX, metaY);
+  metaY += 3;
 
-  // Notes on the left side beside summary
-  let noteY = afterTableY;
-  if (invoice.discountNote || invoice.booking.notes.trim()) {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.setTextColor(71, 85, 105);
-    doc.text('Catatan:', marginX, noteY);
-    noteY += 5;
+  // Black & Gold Header Bar
+  doc.setFillColor(10, 10, 10);
+  doc.rect(marginX, metaY, contentWidth, 7.5, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(250, 204, 21);
+  doc.text('Item', marginX + 2.5, metaY + 5.2);
+  doc.text('Harga', rightX - 2.5, metaY + 5.2, { align: 'right' });
 
+  let cursorY = metaY + 13;
+  const bulletX = marginX + 6;
+  const colDateX = marginX + 12;
+  const colCourtX = marginX + 54;
+  const colTimeX = marginX + 78;
+  const colRightBlockX = marginX + 104;
+  const rpPrefixX = rightX - 28;
+
+  const ensurePageSpace = (neededMm: number) => {
+    if (cursorY + neededMm > pageHeight - 32) {
+      doc.addPage();
+      cursorY = 20;
+    }
+  };
+
+  // Helper to print Rp. right-aligned neatly matching Champions layout
+  const drawPriceCell = (yPos: number, amount: number, bold = false) => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setTextColor(10, 10, 10);
+    doc.text(amount < 0 ? '-Rp.' : 'Rp.', rpPrefixX, yPos);
+    const numStr = new Intl.NumberFormat('id-ID').format(
+      Math.abs(Math.round(amount))
+    );
+    doc.text(numStr, rightX - 2, yPos, { align: 'right' });
+  };
+
+  // Section 1: Sewa Lapangan Rows
+  doc.setFontSize(9);
+  for (const line of invoice.lines) {
+    ensurePageSpace(8);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.8);
-    doc.setTextColor(100, 116, 139);
-    const noteLines: string[] = [];
-    if (invoice.discountNote) {
-      noteLines.push(`Promo/Diskon: ${invoice.discountNote}`);
-    }
-    if (invoice.booking.notes.trim()) {
-      noteLines.push(invoice.booking.notes.trim());
-    }
-    const wrapped = doc.splitTextToSize(noteLines.join('\n'), 86);
-    doc.text(wrapped, marginX, noteY);
+    doc.setTextColor(15, 23, 42);
+    doc.text('-', bulletX, cursorY);
+    doc.text(invoice.playDateLongLabel, colDateX, cursorY, { maxWidth: 40 });
+    doc.text(line.courtDisplay, colCourtX, cursorY, { maxWidth: 22 });
+    doc.text(line.timeRangeDot, colTimeX, cursorY, { maxWidth: 24 });
+
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8);
+    doc.setTextColor(148, 163, 184);
+    doc.text(invoice.paymentStatusDetailLabel, colRightBlockX, cursorY);
+
+    doc.setFontSize(9);
+    const lineAmt = getCourtLineDisplayAmount(invoice, line);
+    drawPriceCell(cursorY, lineAmt, false);
+    cursorY += 5.5;
   }
 
-  // Signature & Footer
-  const footerY = Math.max(currentY + 26, 240);
-  if (reportTemplate.showSignatures) {
+  // Divider + Total Biaya Sewa Lapangan
+  cursorY += 1;
+  ensurePageSpace(12);
+  doc.setDrawColor(15, 23, 42);
+  doc.setLineWidth(0.5);
+  doc.line(colRightBlockX, cursorY, rightX, cursorY);
+  cursorY += 5;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(10, 10, 10);
+  doc.text('Total Biaya Sewa Lapangan', colRightBlockX, cursorY);
+  drawPriceCell(cursorY, invoice.courtTotal, true);
+  cursorY += 8;
+
+  // Section 2+: Grouped Extra Items (Minuman, Shuttlecock, etc.)
+  for (const group of invoice.extraGroups) {
+    ensurePageSpace(14 + group.items.length * 5.2);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
-    doc.setTextColor(71, 85, 105);
-    doc.text(
-      reportTemplate.signatureLeftLabel || 'Kasir / Admin',
-      marginX + 20,
-      footerY,
-      { align: 'center' }
-    );
-    doc.text('Pelanggan / Pemesan', pageWidth - marginX - 24, footerY, {
-      align: 'center',
+    doc.setTextColor(15, 23, 42);
+    doc.text('-', bulletX, cursorY);
+    doc.text(group.category, colDateX, cursorY);
+
+    group.items.forEach((item, idx) => {
+      if (idx > 0) {
+        ensurePageSpace(6);
+      }
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(15, 23, 42);
+      doc.text(item.name, colRightBlockX, cursorY, { maxWidth: 46 });
+      drawPriceCell(cursorY, item.amount, false);
+      cursorY += 5.2;
     });
 
-    doc.setDrawColor(203, 213, 225);
-    doc.line(marginX, footerY + 20, marginX + 42, footerY + 20);
-    doc.line(
-      pageWidth - marginX - 46,
-      footerY + 20,
-      pageWidth - marginX,
-      footerY + 20
-    );
+    cursorY += 0.8;
+    ensurePageSpace(10);
+    doc.setDrawColor(15, 23, 42);
+    doc.setLineWidth(0.5);
+    doc.line(colRightBlockX, cursorY, rightX, cursorY);
+    cursorY += 4.8;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(10, 10, 10);
+    doc.text(`Total Pembelian ${group.category}`, colRightBlockX, cursorY);
+    drawPriceCell(cursorY, group.subtotal, true);
+    cursorY += 8;
   }
 
+  // Grand Total: Total Pembayaran
+  ensurePageSpace(14);
+  doc.setDrawColor(15, 23, 42);
+  doc.setLineWidth(0.65);
+  doc.line(colRightBlockX, cursorY, rightX, cursorY);
+  cursorY += 5.5;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(10, 10, 10);
+  doc.text('Total Pembayaran', colRightBlockX, cursorY);
+  drawPriceCell(cursorY, invoice.totalAmount, true);
+  cursorY += 9;
+
+  // Optional Italic Footnote
+  const extraNote = invoice.booking.invoiceExtraNote?.trim();
+  if (extraNote) {
+    ensurePageSpace(10);
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(30, 41, 59);
+    const wrapped = doc.splitTextToSize(
+      extraNote.startsWith('*') ? extraNote : `* ${extraNote}`,
+      contentWidth
+    );
+    doc.text(wrapped, marginX, cursorY);
+  }
+
+  // Bottom Light-Gray Footer Band matching Champions PDF
+  const footerText =
+    reportTemplate.invoiceFooterText?.trim() ||
+    `Terimakasih sudah memesan dan bermain di ${hallName}.`;
+  const footerBandY = pageHeight - 23;
+  doc.setFillColor(226, 232, 240);
+  doc.rect(marginX, footerBandY, contentWidth, 11, 'F');
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
-  doc.text(
-    reportTemplate.footerNote ||
-      'Terima kasih telah bermain bersama kami. Dokumen invoice sah dicetak dari sistem SPIL.',
-    pageWidth / 2,
-    285,
-    { align: 'center' }
-  );
+  doc.setFontSize(9);
+  doc.setTextColor(15, 23, 42);
+  doc.text(footerText, marginX + 4, footerBandY + 7);
 
   const safeSlug = invoice.booking.bookerName
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
-  doc.save(`${invoice.invoiceNumber}-${safeSlug || 'pelanggan'}.pdf`);
+  const cleanFileNo = invoice.invoiceNumber.replace(/[/\\]/g, '-');
+  doc.save(`${cleanFileNo}-${safeSlug || 'pelanggan'}.pdf`);
+}
+
+export function resizeLogoImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      reject(new Error('File harus berupa gambar (PNG, JPG, WebP, atau SVG).'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar logo.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format gambar logo tidak dapat dimuat.'));
+      img.onload = () => {
+        const maxWidth = 420;
+        const maxHeight = 160;
+        const ratio = Math.min(1, maxWidth / img.width, maxHeight / img.height);
+        const w = Math.max(1, Math.round(img.width * ratio));
+        const h = Math.max(1, Math.round(img.height * ratio));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
 }

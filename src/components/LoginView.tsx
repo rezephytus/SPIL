@@ -64,7 +64,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-white dark:bg-[#03060f] text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="min-h-screen flex items-center justify-center p-4 bg-white dark:bg-[#0d182e] text-slate-900 dark:text-slate-100 transition-colors">
       <motion.div
         initial={{ opacity: 0, y: 12, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}

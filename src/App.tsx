@@ -23,39 +23,51 @@ import { OverviewView } from './components/OverviewView';
 import { ScheduleView } from './components/ScheduleView';
 import {
   CustomerContact,
+  getEffectiveRolePermissions,
   NavTab,
   ReportTemplateSettings,
+  RolePermissionsMap,
   ScheduleBooking,
   ScheduleSlotContext,
   SpilEntry,
   StaffMember,
+  StaffRole,
   ThemeSettings,
   UserProfile,
   VenueSettings,
 } from './types/spil';
+import { ParsedBookingUploadResult } from './utils/bookingImport';
 import { formatTanggalPendek } from './utils/format';
 import {
+  ActiveOperatorSession,
   buildSampleBookings,
   buildSampleEntries,
+  loadActiveOperator,
   loadBookings,
   loadCustomerContacts,
   loadEntries,
   loadReportTemplate,
+  loadRolePermissions,
   loadSessionLoggedOut,
   loadStaffMembers,
   loadThemeSettings,
   loadUserProfile,
   loadVenueSettings,
+  normalizeStaffRole,
+  sanitizeRolePermissions,
+  saveActiveOperator,
   saveBookings,
   saveCustomerContacts,
   saveEntries,
   saveReportTemplate,
+  saveRolePermissions,
   saveSessionLoggedOut,
   saveStaffMembers,
   saveThemeSettings,
   saveUserProfile,
   saveVenueSettings,
 } from './utils/storage';
+import { addTemplateToLibrary } from './utils/templateAnalyzer';
 import { applyThemeVariables } from './utils/theme';
 
 const NAV_ITEMS: {
@@ -112,6 +124,9 @@ export default function App() {
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>(() =>
     loadStaffMembers()
   );
+  const [rolePermissions, setRolePermissions] = useState<RolePermissionsMap>(
+    () => loadRolePermissions()
+  );
   const [reportTemplate, setReportTemplate] = useState<ReportTemplateSettings>(
     () => loadReportTemplate()
   );
@@ -122,9 +137,8 @@ export default function App() {
     loadSessionLoggedOut()
   );
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
-  const [activeOperatorName, setActiveOperatorName] = useState<string | null>(
-    null
-  );
+  const [activeOperator, setActiveOperator] =
+    useState<ActiveOperatorSession | null>(() => loadActiveOperator());
 
   const [modalOpen, setModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -139,6 +153,57 @@ export default function App() {
     null
   );
   const modalPushedRef = useRef(false);
+
+  const currentOperatorRole: StaffRole = activeOperator?.role ?? 'Owner';
+  const currentOperatorName =
+    activeOperator?.name || userProfile.fullName || 'Pengelola Venue';
+
+  const activePermissions = useMemo(
+    () => getEffectiveRolePermissions(rolePermissions, currentOperatorRole),
+    [rolePermissions, currentOperatorRole]
+  );
+
+  const visibleNavItems = useMemo(
+    () =>
+      NAV_ITEMS.filter((item) => {
+        if (item.id === 'home') return activePermissions.view_finance;
+        if (item.id === 'schedule') {
+          return (
+            activePermissions.view_schedule ||
+            activePermissions.manage_schedule
+          );
+        }
+        return true;
+      }),
+    [activePermissions]
+  );
+
+  const isMoreSubTabAllowed = useCallback(
+    (sub: MoreSubTab | null): boolean => {
+      if (sub === null) return true;
+      switch (sub) {
+        case 'invoice':
+          return activePermissions.view_invoice;
+        case 'customers':
+          return activePermissions.view_customers;
+        case 'template':
+          return activePermissions.manage_template;
+        case 'staff':
+          return activePermissions.manage_staff;
+        case 'venue':
+          return activePermissions.manage_venue;
+        case 'backup':
+          return activePermissions.manage_backup;
+        case 'profile':
+          return currentOperatorRole === 'Owner';
+        case 'themes':
+          return true;
+        default:
+          return false;
+      }
+    },
+    [activePermissions, currentOperatorRole]
+  );
 
   useEffect(() => {
     saveEntries(entries);
@@ -161,6 +226,14 @@ export default function App() {
   }, [staffMembers]);
 
   useEffect(() => {
+    saveRolePermissions(rolePermissions);
+  }, [rolePermissions]);
+
+  useEffect(() => {
+    saveActiveOperator(activeOperator);
+  }, [activeOperator]);
+
+  useEffect(() => {
     saveReportTemplate(reportTemplate);
   }, [reportTemplate]);
 
@@ -171,6 +244,37 @@ export default function App() {
   useEffect(() => {
     saveSessionLoggedOut(isLoggedOut);
   }, [isLoggedOut]);
+
+  useEffect(() => {
+    const isTabAllowed = visibleNavItems.some((item) => item.id === activeTab);
+    if (!isTabAllowed) {
+      const fallbackTab = visibleNavItems[0]?.id ?? 'more';
+      setActiveTab(fallbackTab);
+      setMoreSubTab(null);
+    }
+    if (moreSubTab !== null && !isMoreSubTabAllowed(moreSubTab)) {
+      setMoreSubTab(null);
+    }
+    if (!activePermissions.manage_schedule && modalOpen) {
+      setModalOpen(false);
+      setEditingBooking(null);
+      setEditSlotContext(null);
+      setBookingPrefill(null);
+      modalPushedRef.current = false;
+    }
+    if (!activePermissions.export_report && exportModalOpen) {
+      setExportModalOpen(false);
+    }
+  }, [
+    activePermissions.export_report,
+    activePermissions.manage_schedule,
+    activeTab,
+    exportModalOpen,
+    isMoreSubTabAllowed,
+    modalOpen,
+    moreSubTab,
+    visibleNavItems,
+  ]);
 
   // Sync theme mode (system/light/dark) and custom theme variables
   useEffect(() => {
@@ -280,16 +384,18 @@ export default function App() {
   );
 
   const handleOpenAdd = useCallback(() => {
+    if (!activePermissions.manage_schedule) return;
     setEditingBooking(null);
     setEditSlotContext(null);
     setBookingPrefill(null);
     setModalOpen(true);
     modalPushedRef.current = true;
     pushNavHistory(activeTab, moreSubTab, true);
-  }, [activeTab, moreSubTab, pushNavHistory]);
+  }, [activePermissions.manage_schedule, activeTab, moreSubTab, pushNavHistory]);
 
   const handleOpenEditBooking = useCallback(
     (booking: ScheduleBooking, slotContext?: ScheduleSlotContext) => {
+      if (!activePermissions.manage_schedule) return;
       setBookingPrefill(null);
       setEditingBooking(booking);
       setEditSlotContext(slotContext ?? null);
@@ -297,11 +403,12 @@ export default function App() {
       modalPushedRef.current = true;
       pushNavHistory(activeTab, moreSubTab, true);
     },
-    [activeTab, moreSubTab, pushNavHistory]
+    [activePermissions.manage_schedule, activeTab, moreSubTab, pushNavHistory]
   );
 
   const handleQuickBookSlot = useCallback(
     (playDate: string, court: string, timeSlot: string) => {
+      if (!activePermissions.manage_schedule) return;
       setEditingBooking(null);
       setEditSlotContext(null);
       setBookingPrefill({ playDate, court, timeSlot });
@@ -309,7 +416,7 @@ export default function App() {
       modalPushedRef.current = true;
       pushNavHistory(activeTab, moreSubTab, true);
     },
-    [activeTab, moreSubTab, pushNavHistory]
+    [activePermissions.manage_schedule, activeTab, moreSubTab, pushNavHistory]
   );
 
   const handleCloseModal = useCallback(() => {
@@ -328,12 +435,22 @@ export default function App() {
   const handleSaveBooking = (
     data: Omit<ScheduleBooking, 'id' | 'createdAt'>,
     existingId?: string,
-    multiplePlayDates?: string[]
+    multiplePlayDates?: string[],
+    amountsByDate?: Record<string, number>
   ) => {
+    const isNonBillable =
+      data.scheduleType === 'internal' || data.scheduleType === 'free';
+
     if (existingId) {
       setBookings((prev) =>
         prev.map((item) =>
-          item.id === existingId ? { ...item, ...data } : item
+          item.id === existingId
+            ? {
+                ...item,
+                ...data,
+                amount: isNonBillable ? 0 : data.amount,
+              }
+            : item
         )
       );
       return;
@@ -348,17 +465,23 @@ export default function App() {
 
     const baseNow = Date.now();
     const createdBookings: ScheduleBooking[] = datesToCreate.map(
-      (targetPlayDate, idx) => ({
-        ...data,
-        playDate: targetPlayDate,
-        id: `spil-jadwal-${baseNow}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
-        createdAt: baseNow - idx,
-      })
+      (targetPlayDate, idx) => {
+        const resolvedAmount = isNonBillable
+          ? 0
+          : amountsByDate?.[targetPlayDate] ?? data.amount;
+        return {
+          ...data,
+          playDate: targetPlayDate,
+          amount: resolvedAmount,
+          id: `spil-jadwal-${baseNow}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+          createdAt: baseNow - idx,
+        };
+      }
     );
 
     setBookings((prev) => [...createdBookings, ...prev]);
 
-    if (data.scheduleType !== 'internal' && data.amount > 0) {
+    if (!isNonBillable) {
       const categoryLabel =
         data.scheduleType === 'membership' ? 'Membership' : 'Regular';
       const entryMethod =
@@ -367,22 +490,25 @@ export default function App() {
         data.paymentMethod === 'Transfer'
           ? data.paymentMethod
           : 'Transfer';
-      const createdEntries: SpilEntry[] = datesToCreate.map(
-        (targetPlayDate, idx) => ({
+
+      const createdEntries: SpilEntry[] = createdBookings
+        .filter((b) => b.amount > 0)
+        .map((bookingItem, idx) => ({
           id: `spil-inc-${baseNow}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
           type: 'income',
-          date: data.paymentDate || targetPlayDate,
-          title: `Jadwal ${categoryLabel} · ${data.bookerName}`,
+          date: bookingItem.paymentDate || bookingItem.playDate,
+          title: `Jadwal ${categoryLabel} · ${bookingItem.clubName ? `${bookingItem.clubName} (${bookingItem.bookerName})` : bookingItem.bookerName}`,
           category: 'Setoran Lapangan',
-          location: data.courts.join(', '),
-          amount: data.amount,
+          location: bookingItem.courts.join(', '),
+          amount: bookingItem.amount,
           method: entryMethod,
-          pic: data.bookerName,
-          notes: `${data.timeSlots.join(', ')}${data.clubName ? ` · Klub: ${data.clubName}` : ''}`,
+          pic: bookingItem.bookerName,
+          notes: `${bookingItem.timeSlots.join(', ')}${bookingItem.clubName ? ` · Klub: ${bookingItem.clubName}` : ''}`,
           createdAt: baseNow - idx,
-        })
-      );
-      setEntries((prev) => [...createdEntries, ...prev]);
+        }));
+      if (createdEntries.length > 0) {
+        setEntries((prev) => [...createdEntries, ...prev]);
+      }
     }
   };
 
@@ -522,7 +648,17 @@ export default function App() {
     if (payload.bookings) setBookings(payload.bookings);
     if (payload.venueSettings) setVenueSettings(payload.venueSettings);
     if (payload.themeSettings) setThemeSettings(payload.themeSettings);
-    if (payload.staffMembers) setStaffMembers(payload.staffMembers);
+    if (payload.staffMembers) {
+      setStaffMembers(
+        payload.staffMembers.map((member) => ({
+          ...member,
+          role: normalizeStaffRole(member.role),
+        }))
+      );
+    }
+    if (payload.rolePermissions) {
+      setRolePermissions(sanitizeRolePermissions(payload.rolePermissions));
+    }
     if (payload.reportTemplate) setReportTemplate(payload.reportTemplate);
     if (payload.userProfile) setUserProfile(payload.userProfile);
   };
@@ -539,11 +675,68 @@ export default function App() {
     }));
   }, []);
 
+  const handleUpdateBookingInvoice = useCallback(
+    (
+      bookingId: string,
+      updates: Partial<
+        Pick<
+          ScheduleBooking,
+          | 'amount'
+          | 'customerPhone'
+          | 'invoiceItems'
+          | 'invoiceExtraNote'
+          | 'paymentDate'
+        >
+      >
+    ) => {
+      setBookings((prev) =>
+        prev.map((item) =>
+          item.id === bookingId ? { ...item, ...updates } : item
+        )
+      );
+    },
+    []
+  );
+
   const handleUpdateBookingPaymentDate = useCallback(
     (bookingId: string, paymentDate: string) => {
       setBookings((prev) =>
         prev.map((item) =>
           item.id === bookingId ? { ...item, paymentDate } : item
+        )
+      );
+    },
+    []
+  );
+
+  const handleImportBookingUpload = useCallback(
+    (payload: ParsedBookingUploadResult, mode: 'merge' | 'replace') => {
+      setBookings((prev) =>
+        mode === 'replace' ? payload.bookings : [...payload.bookings, ...prev]
+      );
+      setEntries((prev) =>
+        mode === 'replace' ? payload.entries : [...payload.entries, ...prev]
+      );
+      setReportTemplate((prev) =>
+        addTemplateToLibrary(
+          {
+            ...prev,
+            headerTitle:
+              payload.scannedTemplate.detectedHeaderTitle || prev.headerTitle,
+            subHeaderText:
+              payload.scannedTemplate.detectedSubHeader ?? prev.subHeaderText,
+            footerNote:
+              payload.scannedTemplate.detectedFooterNote || prev.footerNote,
+            defaultPaperSize:
+              payload.scannedTemplate.detectedPaperSize ??
+              prev.defaultPaperSize,
+            defaultOrientation:
+              payload.scannedTemplate.detectedOrientation ??
+              prev.defaultOrientation,
+          },
+          payload.detectedPeriodMode,
+          payload.scannedTemplate,
+          true
         )
       );
     },
@@ -557,18 +750,47 @@ export default function App() {
 
   const handleConfirmLogout = () => {
     setLogoutModalOpen(false);
-    setActiveOperatorName(null);
+    setActiveOperator(null);
     setIsLoggedOut(true);
   };
 
-  const handleLogin = (selectedName: string) => {
-    setActiveOperatorName(selectedName);
+  const handleLogin = (selectedName: string, roleTitle: string) => {
+    const normalizedRole = normalizeStaffRole(roleTitle);
+    const nextPermissions = getEffectiveRolePermissions(
+      rolePermissions,
+      normalizedRole
+    );
+    const nextDefaultTab: NavTab = nextPermissions.view_finance
+      ? 'home'
+      : nextPermissions.view_schedule || nextPermissions.manage_schedule
+        ? 'schedule'
+        : 'more';
+
+    setActiveOperator({
+      name: selectedName,
+      role: normalizedRole,
+    });
+    setActiveTab(nextDefaultTab);
+    setMoreSubTab(null);
+    setModalOpen(false);
+    setExportModalOpen(false);
+    setEditingBooking(null);
+    setEditSlotContext(null);
+    setBookingPrefill(null);
+    modalPushedRef.current = false;
+    pushNavHistory(nextDefaultTab, null, false);
     setIsLoggedOut(false);
   };
 
   const isHomeTab = activeTab === 'home';
   const isScheduleTab = activeTab === 'schedule';
   const isMoreMenuLocked = activeTab === 'more' && moreSubTab === null;
+  const navGridColsClass =
+    visibleNavItems.length === 1
+      ? 'grid-cols-1'
+      : visibleNavItems.length === 2
+        ? 'grid-cols-2'
+        : 'grid-cols-3';
 
   if (isLoggedOut) {
     return (
@@ -586,7 +808,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`relative flex flex-col bg-white dark:bg-[#03060f] text-slate-900 dark:text-slate-100 transition-colors duration-200 ${
+        className={`relative flex flex-col bg-white dark:bg-[#0d182e] text-slate-900 dark:text-slate-100 transition-colors duration-200 ${
           isScheduleTab || isMoreMenuLocked
             ? 'h-[100dvh] overflow-hidden'
             : 'min-h-screen'
@@ -617,7 +839,7 @@ export default function App() {
                 </span>
               </div>
 
-              {isHomeTab && (
+              {isHomeTab && activePermissions.export_report && (
                 <motion.button
                   type="button"
                   onClick={() => setExportModalOpen(true)}
@@ -637,12 +859,12 @@ export default function App() {
           <main
             className={`flex-1 max-w-[1320px] w-full mx-auto ${
               isHomeTab
-                ? 'px-4 sm:px-8 pt-14 pb-36 lg:pb-28'
+                ? 'px-4 sm:px-8 pt-14 pb-[68px]'
                 : isScheduleTab
-                  ? 'min-h-0 flex flex-col px-4 sm:px-8 pt-[72px] sm:pt-[80px] pb-[74px]'
+                  ? 'min-h-0 flex flex-col px-4 sm:px-8 pt-[72px] sm:pt-[80px] pb-[68px]'
                   : isMoreMenuLocked
-                    ? 'min-h-0 flex flex-col px-4 sm:px-8 pt-[116px] sm:pt-[124px] pb-[84px]'
-                    : 'px-4 sm:px-8 pt-[116px] sm:pt-[128px] pb-36 lg:pb-28'
+                    ? 'min-h-0 flex flex-col px-4 sm:px-8 pt-[72px] sm:pt-[80px] pb-[68px]'
+                    : 'px-4 sm:px-8 pt-[116px] sm:pt-[128px] pb-[68px]'
             }`}
           >
             <AnimatePresence mode="wait">
@@ -664,7 +886,7 @@ export default function App() {
                     : undefined
                 }
               >
-                {activeTab === 'home' && (
+                {activeTab === 'home' && activePermissions.view_finance && (
                   <OverviewView
                     entries={entries}
                     bookings={bookings}
@@ -675,14 +897,24 @@ export default function App() {
                   />
                 )}
 
-                {activeTab === 'schedule' && (
-                  <ScheduleView
-                    bookings={bookings}
-                    venueSettings={venueSettings}
-                    onEditBooking={handleOpenEditBooking}
-                    onQuickBook={handleQuickBookSlot}
-                  />
-                )}
+                {activeTab === 'schedule' &&
+                  (activePermissions.view_schedule ||
+                    activePermissions.manage_schedule) && (
+                    <ScheduleView
+                      bookings={bookings}
+                      venueSettings={venueSettings}
+                      onEditBooking={
+                        activePermissions.manage_schedule
+                          ? handleOpenEditBooking
+                          : undefined
+                      }
+                      onQuickBook={
+                        activePermissions.manage_schedule
+                          ? handleQuickBookSlot
+                          : undefined
+                      }
+                    />
+                  )}
 
                 {activeTab === 'more' && (
                   <MoreView
@@ -693,21 +925,32 @@ export default function App() {
                     venueSettings={venueSettings}
                     userProfile={userProfile}
                     staffMembers={staffMembers}
+                    rolePermissions={rolePermissions}
+                    activePermissions={activePermissions}
+                    currentOperatorName={currentOperatorName}
+                    currentOperatorRole={currentOperatorRole}
                     reportTemplate={reportTemplate}
                     customerContacts={customerContacts}
                     onChangeThemeSettings={setThemeSettings}
                     onChangeVenueSettings={setVenueSettings}
                     onChangeUserProfile={setUserProfile}
                     onChangeStaffMembers={setStaffMembers}
+                    onChangeRolePermissions={setRolePermissions}
                     onChangeReportTemplate={setReportTemplate}
                     onSaveCustomerContact={handleSaveCustomerContact}
+                    onUpdateBookingInvoice={handleUpdateBookingInvoice}
                     onUpdateBookingPaymentDate={handleUpdateBookingPaymentDate}
                     onEditBooking={(booking) => handleOpenEditBooking(booking)}
                     onChangeSubTab={navigateMoreSubTab}
                     onRestoreBackup={handleRestoreBackup}
+                    onImportBookingUpload={handleImportBookingUpload}
                     onResetSample={handleResetSample}
                     onClearAll={handleClearAll}
-                    onOpenExport={() => setExportModalOpen(true)}
+                    onOpenExport={() => {
+                      if (activePermissions.export_report) {
+                        setExportModalOpen(true);
+                      }
+                    }}
                     onRequestLogout={() => setLogoutModalOpen(true)}
                   />
                 )}
@@ -716,9 +959,9 @@ export default function App() {
           </main>
         </div>
 
-        {/* Floating Action Button (FAB): Icon-only '+', hidden on Lainnya tab */}
+        {/* Floating Action Button (FAB): Icon-only '+', hidden on Lainnya tab or when manage_schedule is disabled */}
         <AnimatePresence>
-          {activeTab !== 'more' && (
+          {activeTab !== 'more' && activePermissions.manage_schedule && (
             <motion.button
               key="spil-fab"
               type="button"
@@ -743,8 +986,8 @@ export default function App() {
           aria-label="Navigasi utama"
           className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-md glass-bottom-nav rounded-2xl p-1.5 shadow-lg"
         >
-          <div className="grid grid-cols-3 gap-1">
-            {NAV_ITEMS.map((item) => {
+          <div className={`grid ${navGridColsClass} gap-1`}>
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               return (
@@ -805,13 +1048,14 @@ export default function App() {
           }
           initialPeriodOffset={homePeriodOffset}
           reportTemplate={reportTemplate}
+          preparedByName={currentOperatorName}
           onClose={() => setExportModalOpen(false)}
         />
 
         {/* Konfirmasi Logout Modal */}
         <LogoutConfirmModal
           isOpen={logoutModalOpen}
-          operatorName={activeOperatorName || userProfile.fullName}
+          operatorName={currentOperatorName}
           venueName={venueSettings.venueName}
           onCancel={() => setLogoutModalOpen(false)}
           onConfirm={handleConfirmLogout}

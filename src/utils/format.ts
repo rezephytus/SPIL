@@ -4,6 +4,7 @@ import {
   ScheduleBooking,
   ScheduleType,
   SpilEntry,
+  VenuePriceRule,
   VenueSettings,
 } from '../types/spil';
 
@@ -37,6 +38,176 @@ export function computeNetHourlyRate(
     return Math.max(0, Math.round(hourlyRate * (1 - discountValue / 100)));
   }
   return Math.max(0, Math.round(hourlyRate - discountValue));
+}
+
+export function isHolidayDate(
+  isoDate: string,
+  venue: VenueSettings
+): boolean {
+  if (!isoDate) return false;
+  if (Array.isArray(venue.holidayDates) && venue.holidayDates.includes(isoDate)) {
+    return true;
+  }
+  if (venue.sundayAsHoliday) {
+    return getIndonesianWeekday(isoDate) === 'Minggu';
+  }
+  return false;
+}
+
+export function getSlotHoursFraction(timeSlot: string): number {
+  const bounds = parseSlotMinutes(timeSlot);
+  if (!bounds) return 1;
+  const mins = Math.max(0, bounds[1] - bounds[0]);
+  return mins > 0 ? mins / 60 : 1;
+}
+
+export function resolveSlotHourlyRate(
+  venue: VenueSettings,
+  isoDate: string,
+  court: string,
+  timeSlot: string
+): { rate: number; rule?: VenuePriceRule } {
+  const baseRate = Math.max(0, venue.hourlyRate || 0);
+  const rules = Array.isArray(venue.priceRules) ? venue.priceRules : [];
+  if (rules.length === 0) {
+    return { rate: baseRate };
+  }
+
+  const weekday = isoDate ? getIndonesianWeekday(isoDate) : '';
+  const isHoliday = isoDate ? isHolidayDate(isoDate, venue) : false;
+  const slotBounds = parseSlotMinutes(timeSlot);
+
+  let bestRule: VenuePriceRule | undefined;
+  let bestScore = -1;
+
+  for (const rule of rules) {
+    if (!rule.enabled || rule.hourlyRate < 0) continue;
+
+    // 1. Court match
+    const courtMatched =
+      rule.courtTarget === 'all' ||
+      (Array.isArray(rule.courtTarget) && rule.courtTarget.includes(court));
+    if (!courtMatched) continue;
+
+    // 2. Day scope match
+    let dayMatched = false;
+    let dayScore = 10;
+    if (rule.dayScope === 'all') {
+      dayMatched = true;
+      dayScore = 10;
+    } else if (rule.dayScope === 'holiday') {
+      dayMatched = isHoliday;
+      dayScore = 30;
+    } else if (rule.dayScope === 'specific_days') {
+      dayMatched =
+        Boolean(weekday) &&
+        Array.isArray(rule.daysOfWeek) &&
+        rule.daysOfWeek.includes(weekday);
+      dayScore = 20;
+    }
+    if (!dayMatched) continue;
+
+    // 3. Optional time-range match
+    let timeScore = 0;
+    if (rule.useTimeRange) {
+      if (!slotBounds) continue;
+      const ruleStartMins = Math.max(0, rule.startHour ?? 0) * 60;
+      const ruleEndMins = Math.min(24, rule.endHour ?? 24) * 60;
+      const overlaps =
+        slotBounds[0] < ruleEndMins && ruleStartMins < slotBounds[1];
+      if (!overlaps) continue;
+      timeScore = 5;
+    }
+
+    const courtScore = rule.courtTarget === 'all' ? 1 : 4;
+    const score = dayScore + courtScore + timeScore;
+
+    if (score >= bestScore) {
+      bestScore = score;
+      bestRule = rule;
+    }
+  }
+
+  if (bestRule) {
+    return { rate: bestRule.hourlyRate, rule: bestRule };
+  }
+  return { rate: baseRate };
+}
+
+export function calculateCourtDatePrice(params: {
+  venue: VenueSettings;
+  isoDate: string;
+  courts: string[];
+  activeCourtSlots: Record<string, string[]>;
+  scheduleType: ScheduleType;
+  discountType?: DiscountType;
+  discountValue?: number;
+  discountScope?: DiscountScope;
+}): {
+  grossAmount: number;
+  netAmount: number;
+  totalHours: number;
+  appliedRules: string[];
+} {
+  const {
+    venue,
+    isoDate,
+    courts,
+    activeCourtSlots,
+    scheduleType,
+    discountType = 'nominal',
+    discountValue = 0,
+    discountScope = 'per_hour',
+  } = params;
+
+  if (scheduleType === 'internal' || scheduleType === 'free') {
+    return {
+      grossAmount: 0,
+      netAmount: 0,
+      totalHours: 0,
+      appliedRules: [],
+    };
+  }
+
+  let grossAmount = 0;
+  let perHourNetSum = 0;
+  let totalHours = 0;
+  const appliedRulesSet = new Set<string>();
+
+  for (const court of courts) {
+    const slots = activeCourtSlots[court] ?? [];
+    for (const slot of slots) {
+      const hours = getSlotHoursFraction(slot);
+      totalHours += hours;
+      const { rate, rule } = resolveSlotHourlyRate(venue, isoDate, court, slot);
+      if (rule?.label) appliedRulesSet.add(rule.label);
+      const slotGross = rate * hours;
+      grossAmount += slotGross;
+
+      if (discountValue > 0 && discountScope === 'per_hour') {
+        const netRate = computeNetHourlyRate(rate, discountType, discountValue);
+        perHourNetSum += netRate * hours;
+      } else {
+        perHourNetSum += slotGross;
+      }
+    }
+  }
+
+  const roundedGross = Math.round(grossAmount);
+  let netAmount = Math.round(perHourNetSum);
+  if (discountValue > 0 && discountScope === 'total') {
+    netAmount =
+      discountType === 'percent'
+        ? Math.max(0, Math.round(roundedGross * (1 - discountValue / 100)))
+        : Math.max(0, Math.round(roundedGross - discountValue));
+  }
+
+  return {
+    grossAmount: roundedGross,
+    netAmount,
+    totalHours: Math.round(totalHours * 100) / 100,
+    appliedRules: Array.from(appliedRulesSet),
+  };
 }
 
 export function countMembershipSessionDays(
@@ -508,16 +679,17 @@ export function exportBookingsToCsv(bookings: ScheduleBooking[]): void {
           }`
         : b.playDate;
 
-    const discountDisplay =
-      b.scheduleType === 'internal'
-        ? '-'
-        : formatBookingDiscount(
-            b.discountType,
-            b.discountValue,
-            b.discountScope
-          ) || '-';
+    const isNoCharge =
+      b.scheduleType === 'internal' || b.scheduleType === 'free';
+    const discountDisplay = isNoCharge
+      ? '-'
+      : formatBookingDiscount(
+          b.discountType,
+          b.discountValue,
+          b.discountScope
+        ) || '-';
     const discountNoteDisplay =
-      b.scheduleType === 'internal' || !b.discountValue || b.discountValue <= 0
+      isNoCharge || !b.discountValue || b.discountValue <= 0
         ? '-'
         : b.discountNote?.trim() || '-';
 
@@ -527,13 +699,19 @@ export function exportBookingsToCsv(bookings: ScheduleBooking[]): void {
         ? 'Regular'
         : b.scheduleType === 'membership'
           ? 'Membership'
-          : 'Internal',
+          : b.scheduleType === 'free'
+            ? 'Free Book'
+            : 'Internal',
       b.bookerName,
       b.clubName.trim() || '-',
       b.courts.join('; '),
       formatBookingTimeSummary(b),
-      b.scheduleType === 'internal' ? '-' : b.paymentMethod,
-      b.scheduleType === 'internal' ? '-' : b.paymentDate || '-',
+      b.scheduleType === 'internal'
+        ? '-'
+        : b.scheduleType === 'free'
+          ? 'Free Book'
+          : b.paymentMethod,
+      isNoCharge ? '-' : b.paymentDate || '-',
       discountDisplay,
       discountNoteDisplay,
     ];

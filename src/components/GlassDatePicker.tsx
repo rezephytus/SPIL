@@ -99,7 +99,10 @@ export const GlassDatePicker: React.FC<GlassDatePickerProps> = ({
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
-    const width = Math.min(POPOVER_DESIRED_WIDTH, vw - VIEWPORT_PADDING * 2);
+    const width = Math.min(
+      Math.max(POPOVER_DESIRED_WIDTH, Math.round(rect.width)),
+      vw - VIEWPORT_PADDING * 2
+    );
     const measuredHeight =
       popoverRef.current?.offsetHeight || POPOVER_ESTIMATED_HEIGHT;
 
@@ -432,7 +435,10 @@ export const GlassMultiDatePicker: React.FC<GlassMultiDatePickerProps> = ({
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
-    const width = Math.min(POPOVER_DESIRED_WIDTH, vw - VIEWPORT_PADDING * 2);
+    const width = Math.min(
+      Math.max(POPOVER_DESIRED_WIDTH, Math.round(rect.width)),
+      vw - VIEWPORT_PADDING * 2
+    );
     const measuredHeight =
       popoverRef.current?.offsetHeight || POPOVER_ESTIMATED_HEIGHT;
 

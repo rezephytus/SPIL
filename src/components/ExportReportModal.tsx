@@ -36,6 +36,7 @@ interface ExportReportModalProps {
   initialRangeMode: ExportRangeMode;
   initialPeriodOffset: number;
   reportTemplate?: ReportTemplateSettings;
+  preparedByName?: string;
   onClose: () => void;
 }
 
@@ -61,6 +62,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
   initialRangeMode,
   initialPeriodOffset,
   reportTemplate,
+  preparedByName,
   onClose,
 }) => {
   const [rangeMode, setRangeMode] = useState<ExportRangeMode>(initialRangeMode);
@@ -135,6 +137,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
           orientation,
         },
         template: reportTemplate,
+        preparedByName,
       });
       onClose();
     } finally {

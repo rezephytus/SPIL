@@ -54,6 +54,13 @@ interface BookingCardTheme {
 }
 
 function getBookingCardTheme(booking: ScheduleBooking): BookingCardTheme {
+  if (booking.scheduleType === 'free') {
+    return {
+      card: 'bg-rose-100/85 dark:bg-rose-950/65 border border-rose-400/50 dark:border-rose-500/35 border-l-[3px] border-l-rose-500 dark:border-l-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/80',
+      title: 'text-rose-950 dark:text-rose-50',
+      subtext: 'text-rose-900/80 dark:text-rose-200/85',
+    };
+  }
   if (booking.scheduleType === 'internal') {
     return {
       card: 'bg-amber-100/85 dark:bg-amber-950/65 border border-amber-500/45 dark:border-amber-500/35 border-l-[3px] border-l-amber-600 dark:border-l-amber-400 hover:bg-amber-100 dark:hover:bg-amber-950/80',
@@ -182,7 +189,7 @@ export const ScheduleTimetable: React.FC<ScheduleTimetableProps> = ({
             {/* Top-left Sticky Header: Jam */}
             <div
               style={{ gridColumn: 1, gridRow: 1 }}
-              className="sticky top-0 left-0 z-30 flex items-center justify-center px-2 border-b border-r border-slate-900/12 dark:border-white/12 bg-[#c2cedd]/95 dark:bg-[#070d1e]/95 backdrop-blur-md"
+              className="sticky top-0 left-0 z-30 flex items-center justify-center px-2 border-b border-r border-slate-900/12 dark:border-white/12 bg-white/95 dark:bg-[#11203d]/95 backdrop-blur-md"
             >
               <span className="font-display text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
                 Jam
@@ -196,7 +203,7 @@ export const ScheduleTimetable: React.FC<ScheduleTimetableProps> = ({
                 <div
                   key={court}
                   style={{ gridColumn: courtIdx + 2, gridRow: 1 }}
-                  className={`sticky top-0 z-20 flex items-center justify-center px-3 border-b border-slate-900/12 dark:border-white/12 bg-[#c2cedd]/95 dark:bg-[#070d1e]/95 backdrop-blur-md ${
+                  className={`sticky top-0 z-20 flex items-center justify-center px-3 border-b border-slate-900/12 dark:border-white/12 bg-white/95 dark:bg-[#11203d]/95 backdrop-blur-md ${
                     isLastCol
                       ? ''
                       : 'border-r border-slate-900/10 dark:border-white/10'
@@ -217,7 +224,7 @@ export const ScheduleTimetable: React.FC<ScheduleTimetableProps> = ({
                 <div
                   key={slot}
                   style={{ gridColumn: 1, gridRow: rowIdx + 2 }}
-                  className={`sticky left-0 z-10 flex items-center justify-center px-2 border-r border-slate-900/12 dark:border-white/12 bg-[#c6d2e0]/95 dark:bg-[#060b1a]/95 backdrop-blur-md ${
+                  className={`sticky left-0 z-10 flex items-center justify-center px-2 border-r border-slate-900/12 dark:border-white/12 bg-white/90 dark:bg-[#0f1c36]/95 backdrop-blur-md ${
                     isLastRow
                       ? ''
                       : 'border-b border-slate-900/10 dark:border-white/10'
@@ -273,15 +280,20 @@ export const ScheduleTimetable: React.FC<ScheduleTimetableProps> = ({
 
               const booking = cell.booking;
               const clubText = booking.clubName.trim();
+              const hasClub = clubText.length > 0 && clubText !== '-';
+              const primaryLabel = hasClub ? clubText : booking.bookerName;
+              const secondaryLabel = hasClub ? `PIC: ${booking.bookerName}` : '';
               const cardTheme = getBookingCardTheme(booking);
-              const discText =
-                booking.scheduleType !== 'internal'
-                  ? formatBookingDiscount(
-                      booking.discountType,
-                      booking.discountValue,
-                      booking.discountScope
-                    )
-                  : '';
+              const isNoCharge =
+                booking.scheduleType === 'internal' ||
+                booking.scheduleType === 'free';
+              const discText = !isNoCharge
+                ? formatBookingDiscount(
+                    booking.discountType,
+                    booking.discountValue,
+                    booking.discountScope
+                  )
+                : '';
               const discTooltip = discText
                 ? ` · Diskon ${discText}${booking.discountNote?.trim() ? ` (${booking.discountNote.trim()})` : ''}`
                 : '';
@@ -304,20 +316,20 @@ export const ScheduleTimetable: React.FC<ScheduleTimetableProps> = ({
                         timeSlot: cell.slotLabel,
                       })
                     }
-                    title={`${booking.bookerName}${clubText ? ` · ${clubText}` : ''} (${cell.timeRangeLabel})${discTooltip}`}
+                    title={`${primaryLabel}${secondaryLabel ? ` (${secondaryLabel})` : ''} (${cell.timeRangeLabel})${discTooltip}`}
                     className={`w-full h-full rounded-xl px-2.5 py-1.5 text-left flex flex-col justify-between overflow-hidden transition-all active:scale-[0.98] cursor-pointer ${cardTheme.card}`}
                   >
                     <div className="min-w-0">
                       <div
                         className={`text-xs sm:text-[13px] font-semibold truncate leading-tight ${cardTheme.title}`}
                       >
-                        {booking.bookerName}
+                        {primaryLabel}
                       </div>
-                      {clubText ? (
+                      {secondaryLabel ? (
                         <div
                           className={`text-[11px] truncate leading-tight mt-0.5 ${cardTheme.subtext}`}
                         >
-                          {clubText}
+                          {secondaryLabel}
                         </div>
                       ) : null}
                     </div>
@@ -333,6 +345,11 @@ export const ScheduleTimetable: React.FC<ScheduleTimetableProps> = ({
                           aria-label="Membership"
                           className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0 drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]"
                         />
+                      )}
+                      {booking.scheduleType === 'free' && (
+                        <span className="text-[9.5px] font-bold uppercase tracking-wide px-1 py-0.5 rounded bg-rose-500/20 text-rose-800 dark:text-rose-200 shrink-0">
+                          Free
+                        </span>
                       )}
                     </div>
                   </button>

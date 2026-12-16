@@ -12,6 +12,7 @@ export type ReservationKind =
   | 'Manual Book'
   | 'Online Book'
   | 'Membership'
+  | 'Free Book'
   | 'Internal';
 
 function parseStartMinutes(playTime: string): number {
@@ -68,6 +69,7 @@ function formatReservationDate(isoDate: string): string {
 
 function resolveBookingKind(booking: ScheduleBooking): ReservationKind {
   if (booking.scheduleType === 'membership') return 'Membership';
+  if (booking.scheduleType === 'free') return 'Free Book';
   if (booking.scheduleType === 'internal') return 'Internal';
   const method = booking.paymentMethod.trim().toLowerCase();
   if (method.includes('ayo') || method.includes('online')) {
@@ -93,6 +95,8 @@ function getKindTextClasses(kind: ReservationKind): string {
       return 'text-emerald-700 dark:text-emerald-300';
     case 'Membership':
       return 'text-amber-700 dark:text-amber-300';
+    case 'Free Book':
+      return 'text-rose-700 dark:text-rose-300';
     case 'Internal':
       return 'text-amber-700 dark:text-amber-300';
     default:
@@ -137,7 +141,8 @@ export const UpcomingReservations: React.FC<UpcomingReservationsProps> = ({
       isoDate: string;
       playTime: string;
       fieldName: string;
-      displayName: string;
+      primaryName: string;
+      picName: string;
       kind: ReservationKind;
       formattedDate: string;
     }[] = [];
@@ -153,9 +158,8 @@ export const UpcomingReservations: React.FC<UpcomingReservationsProps> = ({
       const kind = resolveBookingKind(booking);
       const trimmedClub = booking.clubName?.trim() ?? '';
       const hasClub = trimmedClub.length > 0 && trimmedClub !== '-';
-      const displayName = hasClub
-        ? `${trimmedClub} - ${booking.bookerName}`
-        : booking.bookerName;
+      const primaryName = hasClub ? trimmedClub : booking.bookerName;
+      const picName = hasClub ? `PIC: ${booking.bookerName}` : '';
 
       if (booking.scheduleType === 'membership') {
         for (let offset = 0; offset <= 6; offset++) {
@@ -184,7 +188,8 @@ export const UpcomingReservations: React.FC<UpcomingReservationsProps> = ({
                 isoDate,
                 playTime,
                 fieldName: court,
-                displayName,
+                primaryName,
+                picName,
                 kind,
                 formattedDate: formatReservationDate(isoDate),
               });
@@ -201,7 +206,8 @@ export const UpcomingReservations: React.FC<UpcomingReservationsProps> = ({
             isoDate: booking.playDate,
             playTime,
             fieldName: court,
-            displayName,
+            primaryName,
+            picName,
             kind,
             formattedDate: formatReservationDate(booking.playDate),
           });
@@ -254,13 +260,20 @@ export const UpcomingReservations: React.FC<UpcomingReservationsProps> = ({
 
             <div className="min-w-0 flex-1 flex flex-col gap-1">
               <div className="flex items-start justify-between gap-2 min-w-0">
-                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-                  <span className="text-xs font-mono-tabular font-medium text-[var(--spil-accent-text)] whitespace-nowrap shrink-0">
-                    {item.fieldName}
-                  </span>
-                  <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                    {item.displayName}
-                  </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                    <span className="text-xs font-mono-tabular font-medium text-[var(--spil-accent-text)] whitespace-nowrap shrink-0">
+                      {item.fieldName}
+                    </span>
+                    <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                      {item.primaryName}
+                    </span>
+                  </div>
+                  {item.picName && (
+                    <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                      {item.picName}
+                    </div>
+                  )}
                 </div>
 
                 <span

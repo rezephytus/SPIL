@@ -1,15 +1,18 @@
 import * as XLSX from 'xlsx';
 import {
+  ReportTemplateSettings,
   UploadedFormulaRole,
   UploadedReportTemplate,
   UploadedTableColumnKey,
   UploadedTemplateFormulaItem,
   UploadedTemplateMarginInfo,
   UploadedTemplatePreviewCell,
+  UploadedTemplateSource,
   UploadedTemplateSummaryBindings,
   UploadedTemplateTableColumn,
   UploadedTemplateTableMapping,
 } from '../types/spil';
+import { extractPdfStructure } from './pdfParser';
 
 export const DEFAULT_EXCEL_MARGINS: UploadedTemplateMarginInfo = {
   left: 0.7,
@@ -172,36 +175,76 @@ function matchHeaderColumn(headerText: string): {
   if (!h || h.length > 42) return null;
 
   // Schedule-specific headers first (more specific)
-  if (h.includes('tanggal main') || h.includes('tgl main') || h === 'play date') {
+  if (
+    h.includes('tanggal main') ||
+    h.includes('tgl main') ||
+    h === 'play date'
+  ) {
     return { field: 'sch_playDate', sectionHint: 'schedules' };
   }
-  if (h.includes('pemesan') || h.includes('penyewa') || h === 'booker' || h.includes('atas nama')) {
+  if (
+    h.includes('nama pemesan') ||
+    h.includes('pemesan') ||
+    h.includes('penyewa') ||
+    h === 'booker' ||
+    h.includes('atas nama')
+  ) {
     return { field: 'sch_bookerName', sectionHint: 'schedules' };
   }
-  if (h.includes('klub') || h.includes('club') || h.includes('tim') || h.includes('komunitas')) {
+  if (
+    h.includes('nama klub') ||
+    h.includes('klub') ||
+    h.includes('club') ||
+    h.includes('tim') ||
+    h.includes('komunitas')
+  ) {
     return { field: 'sch_clubName', sectionHint: 'schedules' };
   }
   if (h.includes('lapangan') || h.includes('court') || h === 'lap') {
     return { field: 'sch_courts', sectionHint: 'schedules' };
   }
-  if (h.includes('jam main') || h.includes('waktu main') || h === 'jam' || h.includes('slot')) {
+  if (
+    h.includes('jam pemakaian') ||
+    h.includes('jam main') ||
+    h.includes('waktu main') ||
+    h === 'jam' ||
+    h.includes('slot')
+  ) {
     return { field: 'sch_timeSlots', sectionHint: 'schedules' };
   }
-  if (h.includes('tanggal bayar') || h.includes('tgl bayar') || h.includes('payment date')) {
+  if (
+    h.includes('tgl bayar') ||
+    h.includes('tgl. bayar') ||
+    h.includes('tanggal bayar') ||
+    h.includes('payment date')
+  ) {
     return { field: 'sch_paymentDate', sectionHint: 'schedules' };
   }
-  if (h.includes('ket diskon') || h.includes('keterangan diskon') || h.includes('note diskon')) {
+  if (
+    h.includes('ket diskon') ||
+    h.includes('keterangan diskon') ||
+    h.includes('note diskon')
+  ) {
     return { field: 'sch_discountNote', sectionHint: 'schedules' };
   }
   if (h.includes('diskon') || h.includes('discount') || h.includes('potongan')) {
     return { field: 'sch_discount', sectionHint: 'schedules' };
   }
-  if (h.includes('metode bayar') || h.includes('cara bayar')) {
+  if (
+    h.includes('metode pembayaran') ||
+    h.includes('metode bayar') ||
+    h.includes('cara bayar')
+  ) {
     return { field: 'sch_paymentMethod', sectionHint: 'schedules' };
   }
 
   // Transaction headers
-  if (h === 'tanggal' || h === 'tgl' || h === 'date' || h.includes('tanggal transaksi')) {
+  if (
+    h === 'tanggal' ||
+    h === 'tgl' ||
+    h === 'date' ||
+    h.includes('tanggal transaksi')
+  ) {
     return { field: 'tx_date', sectionHint: 'either' };
   }
   if (h === 'tipe' || h === 'jenis' || h === 'type' || h.includes('jenis transaksi')) {
@@ -215,7 +258,7 @@ function matchHeaderColumn(headerText: string): {
     h === 'transaksi' ||
     h.includes('nama transaksi')
   ) {
-    return { field: 'tx_title', sectionHint: 'transactions' };
+    return { field: 'tx_title', sectionHint: 'either' };
   }
   if (h === 'kategori' || h === 'category') {
     return { field: 'tx_category', sectionHint: 'either' };
@@ -230,12 +273,13 @@ function matchHeaderColumn(headerText: string): {
     return { field: 'tx_method', sectionHint: 'either' };
   }
   if (h === 'pemasukan' || h === 'masuk' || h === 'kredit' || h === 'income') {
-    return { field: 'tx_income', sectionHint: 'transactions' };
+    return { field: 'tx_income', sectionHint: 'either' };
   }
   if (h === 'pengeluaran' || h === 'keluar' || h === 'debit' || h === 'expense' || h === 'biaya') {
     return { field: 'tx_expense', sectionHint: 'transactions' };
   }
   if (
+    h === 'total bayar' ||
     h === 'nominal' ||
     h.includes('nominal') ||
     h === 'jumlah' ||
@@ -244,7 +288,7 @@ function matchHeaderColumn(headerText: string): {
     h === 'amount' ||
     h === 'harga'
   ) {
-    return { field: 'tx_amount', sectionHint: 'transactions' };
+    return { field: 'tx_amount', sectionHint: 'either' };
   }
   if (h === 'catatan' || h === 'notes' || h === 'ket' || h === 'remarks') {
     return { field: 'tx_notes', sectionHint: 'transactions' };
@@ -309,7 +353,8 @@ function detectTablesInSheet(
       let field = m.field;
       if (section === 'schedules') {
         if (field === 'tx_date') field = 'sch_playDate';
-        else if (field === 'tx_category') field = 'sch_category';
+        else if (field === 'tx_category' || field === 'tx_title')
+          field = 'sch_category';
         else if (field === 'tx_method') field = 'sch_paymentMethod';
       }
       return {
@@ -573,33 +618,61 @@ export function refreshTemplateSheetSelection(
   };
 }
 
+export interface AnalyzeTemplateOptions {
+  source?: UploadedTemplateSource;
+  importedRecordCount?: number;
+}
+
 export async function analyzeUploadedReportTemplate(
-  file: File
+  file: File,
+  options?: AnalyzeTemplateOptions
 ): Promise<UploadedReportTemplate> {
-  if (file.size > MAX_UPLOADED_TEMPLATE_BYTES) {
+  if (file.size > MAX_UPLOADED_TEMPLATE_BYTES * 2) {
     throw new Error(
-      'Ukuran file melebihi batas 1.5 MB. Gunakan file template Excel/CSV yang lebih ringkas.'
+      'Ukuran file melebihi batas 3 MB. Gunakan file template/laporan yang lebih ringkas.'
     );
   }
 
   const ext = (file.name.split('.').pop() || '').toLowerCase();
-  if (!['xlsx', 'xlsm', 'xls', 'csv', 'ods'].includes(ext)) {
+  if (!['xlsx', 'xlsm', 'xls', 'csv', 'ods', 'pdf'].includes(ext)) {
     throw new Error(
-      'Format file tidak didukung. Unggah file .xlsx, .xlsm, .xls, .ods, atau .csv.'
+      'Format file tidak didukung. Unggah file .xlsx, .xlsm, .xls, .ods, .csv, atau .pdf.'
     );
   }
 
   const buffer = await file.arrayBuffer();
-  const wb = XLSX.read(buffer, {
-    type: 'array',
-    cellFormula: true,
-    cellNF: true,
-    cellStyles: true,
-    bookVBA: true,
-  });
+
+  let wb: XLSX.WorkBook;
+  let pdfMargins: UploadedTemplateMarginInfo | undefined;
+  let pdfPaperSize: 'a4' | 'a5' | 'letter' | 'f4' | undefined;
+  let pdfOrientation: 'portrait' | 'landscape' | undefined;
+
+  if (ext === 'pdf') {
+    const pdfStruct = await extractPdfStructure(buffer);
+    if (pdfStruct.rows.length === 0) {
+      throw new Error(
+        'PDF tidak memiliki teks/tabel yang dapat dipindai (pastikan bukan hasil scan gambar).'
+      );
+    }
+    wb = XLSX.utils.book_new();
+    const sheet = XLSX.utils.aoa_to_sheet(pdfStruct.rows.slice(0, 600));
+    sheet['!margins'] = { ...pdfStruct.margins };
+    XLSX.utils.book_append_sheet(wb, sheet, 'Laporan PDF');
+    pdfMargins = pdfStruct.margins;
+    pdfPaperSize = pdfStruct.paperSize;
+    pdfOrientation = pdfStruct.orientation;
+  } else {
+    wb = XLSX.read(buffer, {
+      type: 'array',
+      cellFormula: true,
+      cellNF: true,
+      cellStyles: true,
+      bookVBA: true,
+    });
+  }
 
   if (!wb.SheetNames || wb.SheetNames.length === 0) {
-    throw new Error('File tidak memiliki sheet yang dapat dibaca.');
+    throw new Error('File tidak memiliki sheet atau halaman yang dapat dibaca.');
   }
 
   // Keep raw OOXML base64 for .xlsx/.xlsm so 100% margins, widths, heights, styles & formulas survive untouched
@@ -670,7 +743,7 @@ export async function analyzeUploadedReportTemplate(
   if (targetSheet && targetSheet['!ref']) {
     const topRows: string[] = [];
     const maxTop = Math.min(targetRange.e.r, 5);
-    const maxCol = Math.min(targetRange.e.c, 10);
+    const maxCol = Math.min(targetRange.e.c, 12);
     for (let r = targetRange.s.r; r <= maxTop; r++) {
       for (let c = targetRange.s.c; c <= maxCol; c++) {
         const cell = targetSheet[
@@ -717,6 +790,8 @@ export async function analyzeUploadedReportTemplate(
     fileSize: file.size,
     fileExt: ext,
     uploadedAt: Date.now(),
+    source: options?.source ?? 'template_upload',
+    importedRecordCount: options?.importedRecordCount,
     enabled: true,
     lockOriginalLayout: true,
     workbookBase64,
@@ -727,9 +802,9 @@ export async function analyzeUploadedReportTemplate(
     mergeCount: metrics.mergeCount,
     colWidthsCount: metrics.colWidthsCount,
     rowHeightsCount: metrics.rowHeightsCount,
-    margins: metrics.margins,
-    detectedPaperSize: metrics.detectedPaperSize,
-    detectedOrientation: metrics.detectedOrientation,
+    margins: pdfMargins ?? metrics.margins,
+    detectedPaperSize: pdfPaperSize ?? metrics.detectedPaperSize,
+    detectedOrientation: pdfOrientation ?? metrics.detectedOrientation,
     detectedHeaderTitle,
     detectedSubHeader,
     detectedFooterNote,
@@ -739,3 +814,160 @@ export async function analyzeUploadedReportTemplate(
     previewRows: metrics.previewRows,
   };
 }
+
+export function getTemplateLibraryForSlot(
+  settings: ReportTemplateSettings,
+  slot: 'weekly' | 'monthly'
+): UploadedReportTemplate[] {
+  const rawList =
+    slot === 'weekly'
+      ? settings.weeklyTemplateLibrary
+      : settings.monthlyTemplateLibrary;
+  const fallback =
+    slot === 'weekly'
+      ? settings.weeklyUploadedTemplate
+      : settings.monthlyUploadedTemplate;
+
+  if (rawList && rawList.length > 0) return rawList;
+  return fallback ? [fallback] : [];
+}
+
+export function getSelectedTemplateIdForSlot(
+  settings: ReportTemplateSettings,
+  slot: 'weekly' | 'monthly'
+): string | null {
+  const lib = getTemplateLibraryForSlot(settings, slot);
+  const selectedId =
+    slot === 'weekly'
+      ? settings.selectedWeeklyTemplateId
+      : settings.selectedMonthlyTemplateId;
+
+  if (selectedId === null) return null;
+  if (typeof selectedId === 'string' && lib.some((t) => t.id === selectedId)) {
+    return selectedId;
+  }
+  const fallback =
+    slot === 'weekly'
+      ? settings.weeklyUploadedTemplate
+      : settings.monthlyUploadedTemplate;
+  return fallback?.enabled && lib.some((t) => t.id === fallback.id)
+    ? fallback.id
+    : null;
+}
+
+export function selectTemplateInLibrary(
+  settings: ReportTemplateSettings,
+  slot: 'weekly' | 'monthly',
+  templateId: string | null
+): ReportTemplateSettings {
+  const lib = getTemplateLibraryForSlot(settings, slot);
+  const nextSelected =
+    templateId && lib.some((t) => t.id === templateId) ? templateId : null;
+  const nextActive = nextSelected
+    ? { ...lib.find((t) => t.id === nextSelected)!, enabled: true }
+    : null;
+
+  return {
+    ...settings,
+    ...(slot === 'weekly'
+      ? {
+          weeklyTemplateLibrary: lib,
+          selectedWeeklyTemplateId: nextSelected,
+          weeklyUploadedTemplate: nextActive,
+        }
+      : {
+          monthlyTemplateLibrary: lib,
+          selectedMonthlyTemplateId: nextSelected,
+          monthlyUploadedTemplate: nextActive,
+        }),
+    uploadedTemplate: null,
+  };
+}
+
+export function addTemplateToLibrary(
+  settings: ReportTemplateSettings,
+  slot: 'weekly' | 'monthly',
+  tpl: UploadedReportTemplate,
+  selectImmediately = true
+): ReportTemplateSettings {
+  const prevLib = getTemplateLibraryForSlot(settings, slot);
+  const nextLib = [tpl, ...prevLib.filter((t) => t.id !== tpl.id)].slice(0, 12);
+  const base: ReportTemplateSettings = {
+    ...settings,
+    ...(slot === 'weekly'
+      ? { weeklyTemplateLibrary: nextLib }
+      : { monthlyTemplateLibrary: nextLib }),
+    uploadedTemplate: null,
+  };
+  if (selectImmediately) {
+    return selectTemplateInLibrary(base, slot, tpl.id);
+  }
+  return base;
+}
+
+export function updateTemplateInLibrary(
+  settings: ReportTemplateSettings,
+  slot: 'weekly' | 'monthly',
+  updated: UploadedReportTemplate
+): ReportTemplateSettings {
+  const prevLib = getTemplateLibraryForSlot(settings, slot);
+  const nextLib = prevLib.map((t) => (t.id === updated.id ? updated : t));
+  const selectedId = getSelectedTemplateIdForSlot(settings, slot);
+  const nextActive =
+    selectedId === updated.id
+      ? updated.enabled
+        ? updated
+        : null
+      : slot === 'weekly'
+        ? settings.weeklyUploadedTemplate ?? null
+        : settings.monthlyUploadedTemplate ?? null;
+
+  return {
+    ...settings,
+    ...(slot === 'weekly'
+      ? {
+          weeklyTemplateLibrary: nextLib,
+          selectedWeeklyTemplateId:
+            selectedId === updated.id && !updated.enabled ? null : selectedId,
+          weeklyUploadedTemplate: nextActive,
+        }
+      : {
+          monthlyTemplateLibrary: nextLib,
+          selectedMonthlyTemplateId:
+            selectedId === updated.id && !updated.enabled ? null : selectedId,
+          monthlyUploadedTemplate: nextActive,
+        }),
+    uploadedTemplate: null,
+  };
+}
+
+export function removeTemplateFromLibrary(
+  settings: ReportTemplateSettings,
+  slot: 'weekly' | 'monthly',
+  templateId: string
+): ReportTemplateSettings {
+  const prevLib = getTemplateLibraryForSlot(settings, slot);
+  const nextLib = prevLib.filter((t) => t.id !== templateId);
+  const prevSelected = getSelectedTemplateIdForSlot(settings, slot);
+  const nextSelected = prevSelected === templateId ? null : prevSelected;
+  const nextActive = nextSelected
+    ? nextLib.find((t) => t.id === nextSelected) ?? null
+    : null;
+
+  return {
+    ...settings,
+    ...(slot === 'weekly'
+      ? {
+          weeklyTemplateLibrary: nextLib,
+          selectedWeeklyTemplateId: nextSelected,
+          weeklyUploadedTemplate: nextActive,
+        }
+      : {
+          monthlyTemplateLibrary: nextLib,
+          selectedMonthlyTemplateId: nextSelected,
+          monthlyUploadedTemplate: nextActive,
+        }),
+    uploadedTemplate: null,
+  };
+}
+

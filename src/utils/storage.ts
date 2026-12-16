@@ -1,14 +1,20 @@
 import {
+  ALL_ROLE_PERMISSION_KEYS,
   CustomerContact,
   DEFAULT_REPORT_TEMPLATE,
+  DEFAULT_ROLE_PERMISSIONS,
   DEFAULT_THEME_SETTINGS,
   DEFAULT_USER_PROFILE,
   DEFAULT_VENUE_DISCOUNT_PRESETS,
   DEFAULT_VENUE_SETTINGS,
+  MEMBERSHIP_DAYS,
   ReportTemplateSettings,
+  RolePermissions,
+  RolePermissionsMap,
   ScheduleBooking,
   SpilEntry,
   StaffMember,
+  StaffRole,
   STAFF_ROLES,
   STAFF_SHIFTS,
   ThemeMode,
@@ -16,6 +22,7 @@ import {
   UploadedReportTemplate,
   UserProfile,
   VenueDiscountPreset,
+  VenuePriceRule,
   VenueSettings,
 } from '../types/spil';
 import { getIndonesianWeekday, getLocalIsoDate } from './format';
@@ -34,6 +41,8 @@ const STAFF_INITIALIZED_KEY = 'spil_staff_initialized_v1';
 const REPORT_TEMPLATE_KEY = 'spil_report_template_v1';
 const SESSION_LOGGED_OUT_KEY = 'spil_session_logged_out_v1';
 const CUSTOMER_CONTACTS_KEY = 'spil_customer_contacts_v1';
+const ROLE_PERMISSIONS_KEY = 'spil_role_permissions_v1';
+const ACTIVE_OPERATOR_KEY = 'spil_active_operator_v1';
 
 export function buildSampleEntries(): SpilEntry[] {
   const now = Date.now();
@@ -154,7 +163,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'Lapangan 01 - 06',
       amount: 3450000,
       method: 'Transfer',
-      pic: 'Bagus Wijaya',
+      pic: 'Andi Kurniawan',
       notes: 'Okupansi penuh akhir pekan',
     },
     {
@@ -166,7 +175,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'SPIL Arena',
       amount: 475000,
       method: 'Transfer',
-      pic: 'Bagus Wijaya',
+      pic: 'Dimas Saputra',
       notes: 'Perawatan berkala mingguan',
     },
     {
@@ -238,7 +247,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'Lapangan 04, Lapangan 05',
       amount: 2110000,
       method: 'QRIS',
-      pic: 'Bagus Wijaya',
+      pic: 'Santi Dewi',
       notes: 'Slot penuh pukul 18.00 - 22.00',
     },
     {
@@ -286,7 +295,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'Lapangan 01 - 06',
       amount: 4250000,
       method: 'Transfer',
-      pic: 'Bagus Wijaya',
+      pic: 'Raka Pratama',
       notes: 'Pelunasan membership & online booking',
     },
     {
@@ -334,7 +343,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'SPIL Arena',
       amount: 680000,
       method: 'Transfer',
-      pic: 'Bagus Wijaya',
+      pic: 'Andi Kurniawan',
       notes: 'Token listrik prabayar panel utama',
     },
     {
@@ -406,7 +415,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'Lapangan 04, Lapangan 05',
       amount: 410000,
       method: 'Transfer',
-      pic: 'Bagus Wijaya',
+      pic: 'Dimas Saputra',
       notes: 'Pembersihan motor blower arena',
     },
     {
@@ -526,7 +535,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'Lapangan 01 - 06',
       amount: 3320000,
       method: 'QRIS',
-      pic: 'Bagus Wijaya',
+      pic: 'Raka Pratama',
       notes: 'Turnamen persahabatan antarklub',
     },
     {
@@ -550,7 +559,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'SPIL Arena',
       amount: 495000,
       method: 'Transfer',
-      pic: 'Bagus Wijaya',
+      pic: 'Santi Dewi',
       notes: 'Pembayaran rutin utilitas arena',
     },
     {
@@ -610,7 +619,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'Lapangan 01 - 06',
       amount: 2890000,
       method: 'QRIS',
-      pic: 'Bagus Wijaya',
+      pic: 'Andi Kurniawan',
       notes: 'Jam prime time penuh',
     },
     {
@@ -694,7 +703,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'Lapangan 01 - 05',
       amount: 3120000,
       method: 'QRIS',
-      pic: 'Bagus Wijaya',
+      pic: 'Santi Dewi',
       notes: 'Rekap sesi pagi hingga malam',
     },
     {
@@ -790,7 +799,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'Lapangan 02, Lapangan 04, Lapangan 05',
       amount: 2540000,
       method: 'QRIS',
-      pic: 'Bagus Wijaya',
+      pic: 'Raka Pratama',
       notes: 'Transaksi QRIS & tunai harian',
     },
     {
@@ -874,7 +883,7 @@ export function buildSampleEntries(): SpilEntry[] {
       location: 'Lapangan 01 - 06',
       amount: 3390000,
       method: 'Transfer',
-      pic: 'Bagus Wijaya',
+      pic: 'Andi Kurniawan',
       notes: 'Okupansi tinggi sesi siang-malam',
     },
     {
@@ -2194,6 +2203,80 @@ export function loadVenueSettings(): VenueSettings {
           }))
       : DEFAULT_VENUE_DISCOUNT_PRESETS;
 
+    const parsedHolidayDates = Array.isArray(parsed.holidayDates)
+      ? Array.from(
+          new Set(
+            parsed.holidayDates.filter(
+              (d): d is string =>
+                typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)
+            )
+          )
+        ).sort((a, b) => a.localeCompare(b))
+      : [];
+
+    const validWeekdaySet = new Set<string>(MEMBERSHIP_DAYS);
+    const parsedPriceRules: VenuePriceRule[] = Array.isArray(parsed.priceRules)
+      ? parsed.priceRules
+          .filter(
+            (item): item is VenuePriceRule =>
+              typeof item === 'object' &&
+              item !== null &&
+              typeof item.label === 'string' &&
+              item.label.trim().length > 0 &&
+              typeof item.hourlyRate === 'number' &&
+              item.hourlyRate >= 0
+          )
+          .map((item, idx) => {
+            const rawDays = Array.isArray(item.daysOfWeek)
+              ? item.daysOfWeek.filter(
+                  (d): d is string => typeof d === 'string' && validWeekdaySet.has(d)
+                )
+              : [];
+            const rawCourts = Array.isArray(item.courtTarget)
+              ? item.courtTarget.filter(
+                  (c): c is string => typeof c === 'string' && c.trim().length > 0
+                )
+              : [];
+            const startH =
+              typeof item.startHour === 'number' &&
+              item.startHour >= 0 &&
+              item.startHour <= 23
+                ? Math.round(item.startHour)
+                : openHour;
+            const endH =
+              typeof item.endHour === 'number' &&
+              item.endHour > startH &&
+              item.endHour <= 24
+                ? Math.round(item.endHour)
+                : Math.min(24, Math.max(startH + 1, closeHour));
+
+            return {
+              id:
+                typeof item.id === 'string' && item.id.trim()
+                  ? item.id
+                  : `price-rule-${idx}`,
+              label: item.label.trim(),
+              enabled: typeof item.enabled === 'boolean' ? item.enabled : true,
+              courtTarget:
+                item.courtTarget === 'all' || rawCourts.length === 0
+                  ? 'all'
+                  : rawCourts,
+              dayScope:
+                item.dayScope === 'holiday' ||
+                item.dayScope === 'specific_days' ||
+                item.dayScope === 'all'
+                  ? item.dayScope
+                  : 'all',
+              daysOfWeek:
+                item.dayScope === 'specific_days' ? rawDays : undefined,
+              useTimeRange: Boolean(item.useTimeRange),
+              startHour: item.useTimeRange ? startH : undefined,
+              endHour: item.useTimeRange ? endH : undefined,
+              hourlyRate: Math.round(item.hourlyRate),
+            };
+          })
+      : [];
+
     return {
       venueName:
         typeof parsed.venueName === 'string' && parsed.venueName.trim()
@@ -2230,6 +2313,9 @@ export function loadVenueSettings(): VenueSettings {
             : Math.round(parsed.membershipDiscountValue)
           : DEFAULT_VENUE_SETTINGS.membershipDiscountValue,
       discountPresets: parsedPresets,
+      holidayDates: parsedHolidayDates,
+      sundayAsHoliday: Boolean(parsed.sundayAsHoliday),
+      priceRules: parsedPriceRules,
     };
   } catch {
     return DEFAULT_VENUE_SETTINGS;
@@ -2324,6 +2410,17 @@ export function saveUserProfile(profile: UserProfile): void {
   }
 }
 
+export function normalizeStaffRole(rawRole: unknown): StaffRole {
+  if (typeof rawRole === 'string') {
+    if ((STAFF_ROLES as string[]).includes(rawRole)) {
+      return rawRole as StaffRole;
+    }
+    if (rawRole === 'Operator Lapangan') return 'Staff';
+    if (rawRole === 'Kebersihan & Maintenance') return 'Maintenance';
+  }
+  return 'Staff';
+}
+
 export function buildSampleStaff(): StaffMember[] {
   return [
     {
@@ -2347,7 +2444,7 @@ export function buildSampleStaff(): StaffMember[] {
     {
       id: 'staff-3',
       name: 'Dimas Saputra',
-      role: 'Operator Lapangan',
+      role: 'Staff',
       shift: 'Sore (15:00 - 22:00)',
       phone: '0857-2233-4411',
       status: 'active',
@@ -2356,7 +2453,7 @@ export function buildSampleStaff(): StaffMember[] {
     {
       id: 'staff-4',
       name: 'Andi Kurniawan',
-      role: 'Operator Lapangan',
+      role: 'Admin',
       shift: 'Pagi (08:00 - 15:00)',
       phone: '0812-9090-3344',
       status: 'active',
@@ -2365,7 +2462,7 @@ export function buildSampleStaff(): StaffMember[] {
     {
       id: 'staff-5',
       name: 'Bagus Wijaya',
-      role: 'Kebersihan & Maintenance',
+      role: 'Maintenance',
       shift: 'Sore (15:00 - 22:00)',
       phone: '0878-5511-2299',
       status: 'active',
@@ -2400,7 +2497,7 @@ export function loadStaffMembers(): StaffMember[] {
       .map((item) => ({
         id: item.id,
         name: item.name.trim(),
-        role: STAFF_ROLES.includes(item.role) ? item.role : 'Operator Lapangan',
+        role: normalizeStaffRole(item.role),
         shift: STAFF_SHIFTS.includes(item.shift)
           ? item.shift
           : 'Pagi (08:00 - 15:00)',
@@ -2455,6 +2552,15 @@ function sanitizeUploadedTemplate(
         : Date.now(),
     enabled:
       typeof candidate.enabled === 'boolean' ? candidate.enabled : true,
+    source:
+      candidate.source === 'booking_upload' ||
+      candidate.source === 'template_upload'
+        ? candidate.source
+        : 'template_upload',
+    importedRecordCount:
+      typeof candidate.importedRecordCount === 'number'
+        ? candidate.importedRecordCount
+        : undefined,
     lockOriginalLayout:
       typeof candidate.lockOriginalLayout === 'boolean'
         ? candidate.lockOriginalLayout
@@ -2523,6 +2629,20 @@ function sanitizeUploadedTemplate(
   };
 }
 
+function sanitizeTemplateLibrary(raw: unknown): UploadedReportTemplate[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const list: UploadedReportTemplate[] = [];
+  for (const item of raw) {
+    const clean = sanitizeUploadedTemplate(item);
+    if (clean && !seen.has(clean.id)) {
+      seen.add(clean.id);
+      list.push(clean);
+    }
+  }
+  return list;
+}
+
 export function loadReportTemplate(): ReportTemplateSettings {
   try {
     const raw = localStorage.getItem(REPORT_TEMPLATE_KEY);
@@ -2549,6 +2669,61 @@ export function loadReportTemplate(): ReportTemplateSettings {
         monthlyUploadedTemplate = legacyUploaded;
       }
     }
+
+    const weeklyTemplateLibrary = sanitizeTemplateLibrary(
+      parsed.weeklyTemplateLibrary
+    );
+    if (
+      weeklyUploadedTemplate &&
+      !weeklyTemplateLibrary.some((t) => t.id === weeklyUploadedTemplate!.id)
+    ) {
+      weeklyTemplateLibrary.unshift(weeklyUploadedTemplate);
+    }
+
+    const monthlyTemplateLibrary = sanitizeTemplateLibrary(
+      parsed.monthlyTemplateLibrary
+    );
+    if (
+      monthlyUploadedTemplate &&
+      !monthlyTemplateLibrary.some((t) => t.id === monthlyUploadedTemplate!.id)
+    ) {
+      monthlyTemplateLibrary.unshift(monthlyUploadedTemplate);
+    }
+
+    let selectedWeeklyTemplateId: string | null =
+      typeof parsed.selectedWeeklyTemplateId === 'string' &&
+      weeklyTemplateLibrary.some((t) => t.id === parsed.selectedWeeklyTemplateId)
+        ? parsed.selectedWeeklyTemplateId
+        : parsed.selectedWeeklyTemplateId === null
+          ? null
+          : weeklyUploadedTemplate?.enabled
+            ? weeklyUploadedTemplate.id
+            : null;
+
+    let selectedMonthlyTemplateId: string | null =
+      typeof parsed.selectedMonthlyTemplateId === 'string' &&
+      monthlyTemplateLibrary.some(
+        (t) => t.id === parsed.selectedMonthlyTemplateId
+      )
+        ? parsed.selectedMonthlyTemplateId
+        : parsed.selectedMonthlyTemplateId === null
+          ? null
+          : monthlyUploadedTemplate?.enabled
+            ? monthlyUploadedTemplate.id
+            : null;
+
+    const resolvedWeeklyActive = selectedWeeklyTemplateId
+      ? weeklyTemplateLibrary.find((t) => t.id === selectedWeeklyTemplateId) ??
+        null
+      : null;
+    const resolvedMonthlyActive = selectedMonthlyTemplateId
+      ? monthlyTemplateLibrary.find(
+          (t) => t.id === selectedMonthlyTemplateId
+        ) ?? null
+      : null;
+
+    if (!resolvedWeeklyActive) selectedWeeklyTemplateId = null;
+    if (!resolvedMonthlyActive) selectedMonthlyTemplateId = null;
 
     return {
       headerTitle:
@@ -2617,9 +2792,31 @@ export function loadReportTemplate(): ReportTemplateSettings {
         parsed.signatureRightLabel.trim()
           ? parsed.signatureRightLabel.trim()
           : DEFAULT_REPORT_TEMPLATE.signatureRightLabel,
-      weeklyUploadedTemplate,
-      monthlyUploadedTemplate,
+      weeklyTemplateLibrary,
+      monthlyTemplateLibrary,
+      selectedWeeklyTemplateId,
+      selectedMonthlyTemplateId,
+      weeklyUploadedTemplate: resolvedWeeklyActive,
+      monthlyUploadedTemplate: resolvedMonthlyActive,
       uploadedTemplate: null,
+      invoiceLogoDataUrl:
+        typeof parsed.invoiceLogoDataUrl === 'string' &&
+        parsed.invoiceLogoDataUrl.startsWith('data:image/')
+          ? parsed.invoiceLogoDataUrl
+          : '',
+      invoiceHallName:
+        typeof parsed.invoiceHallName === 'string'
+          ? parsed.invoiceHallName.trim()
+          : '',
+      invoiceFooterText:
+        typeof parsed.invoiceFooterText === 'string'
+          ? parsed.invoiceFooterText.trim()
+          : '',
+      freeBookHighlightColor:
+        typeof parsed.freeBookHighlightColor === 'string' &&
+        /^#[0-9A-Fa-f]{6}$/.test(parsed.freeBookHighlightColor)
+          ? parsed.freeBookHighlightColor
+          : DEFAULT_REPORT_TEMPLATE.freeBookHighlightColor,
     };
   } catch {
     return DEFAULT_REPORT_TEMPLATE;
@@ -2689,5 +2886,97 @@ export function saveCustomerContacts(
     // Ignore storage errors
   }
 }
+
+export function sanitizeRolePermissions(raw: unknown): RolePermissionsMap {
+  const result: RolePermissionsMap = {
+    Owner: { ...DEFAULT_ROLE_PERMISSIONS.Owner },
+    Manager: { ...DEFAULT_ROLE_PERMISSIONS.Manager },
+    Staff: { ...DEFAULT_ROLE_PERMISSIONS.Staff },
+    Admin: { ...DEFAULT_ROLE_PERMISSIONS.Admin },
+    Kasir: { ...DEFAULT_ROLE_PERMISSIONS.Kasir },
+    Parkir: { ...DEFAULT_ROLE_PERMISSIONS.Parkir },
+    Maintenance: { ...DEFAULT_ROLE_PERMISSIONS.Maintenance },
+    Kebersihan: { ...DEFAULT_ROLE_PERMISSIONS.Kebersihan },
+  };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return result;
+  }
+  const source = raw as Record<string, unknown>;
+  for (const role of STAFF_ROLES) {
+    if (role === 'Owner') continue; // Owner always retains full access
+    const candidate = source[role];
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+      continue;
+    }
+    const permObj = candidate as Record<string, unknown>;
+    const updated: RolePermissions = { ...DEFAULT_ROLE_PERMISSIONS[role] };
+    for (const key of ALL_ROLE_PERMISSION_KEYS) {
+      if (typeof permObj[key] === 'boolean') {
+        updated[key] = permObj[key];
+      }
+    }
+    result[role] = updated;
+  }
+  return result;
+}
+
+export function loadRolePermissions(): RolePermissionsMap {
+  try {
+    const raw = localStorage.getItem(ROLE_PERMISSIONS_KEY);
+    if (!raw) return DEFAULT_ROLE_PERMISSIONS;
+    return sanitizeRolePermissions(JSON.parse(raw));
+  } catch {
+    return DEFAULT_ROLE_PERMISSIONS;
+  }
+}
+
+export function saveRolePermissions(map: RolePermissionsMap): void {
+  try {
+    localStorage.setItem(ROLE_PERMISSIONS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export interface ActiveOperatorSession {
+  name: string;
+  role: StaffRole;
+}
+
+export function loadActiveOperator(): ActiveOperatorSession | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_OPERATOR_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveOperatorSession>;
+    if (
+      parsed &&
+      typeof parsed.name === 'string' &&
+      parsed.name.trim().length > 0
+    ) {
+      return {
+        name: parsed.name.trim(),
+        role: normalizeStaffRole(parsed.role),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveOperator(
+  session: ActiveOperatorSession | null
+): void {
+  try {
+    if (!session) {
+      localStorage.removeItem(ACTIVE_OPERATOR_KEY);
+    } else {
+      localStorage.setItem(ACTIVE_OPERATOR_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 
 

@@ -214,53 +214,53 @@ export function applyThemeVariables(
   if (settings.glassOpacity === 'transparent') {
     root.style.setProperty(
       '--spil-glass-bg',
-      isDark ? 'rgba(2, 6, 23, 0.58)' : 'rgba(255, 255, 255, 0.8)'
+      isDark ? 'rgba(19, 33, 61, 0.62)' : 'rgba(255, 255, 255, 0.8)'
     );
     root.style.setProperty(
       '--spil-glass-bar-bg',
-      isDark ? 'rgba(2, 6, 23, 0.65)' : 'rgba(255, 255, 255, 0.88)'
+      isDark ? 'rgba(17, 30, 56, 0.72)' : 'rgba(255, 255, 255, 0.88)'
     );
     root.style.setProperty(
       '--spil-glass-modal-bg',
-      isDark ? 'rgba(2, 6, 23, 0.8)' : 'rgba(255, 255, 255, 0.94)'
+      isDark ? 'rgba(16, 28, 52, 0.86)' : 'rgba(255, 255, 255, 0.94)'
     );
     root.style.setProperty(
       '--spil-glass-tile-bg',
-      isDark ? 'rgba(15, 23, 42, 0.68)' : 'rgba(255, 255, 255, 0.74)'
+      isDark ? 'rgba(26, 44, 78, 0.72)' : 'rgba(255, 255, 255, 0.74)'
     );
     return;
   }
 
   const alphaMap = {
     transparent: 0,
-    balanced: isDark ? 0.72 : 0.88,
-    frosted: isDark ? 0.85 : 0.96,
+    balanced: isDark ? 0.74 : 0.88,
+    frosted: isDark ? 0.86 : 0.96,
   } as const;
 
   const alpha = alphaMap[settings.glassOpacity];
   const barAlpha = isDark
-    ? Math.min(0.9, alpha + 0.06)
+    ? Math.min(0.92, alpha + 0.06)
     : Math.min(0.98, alpha + 0.04);
   const modalAlpha = isDark
-    ? Math.min(0.94, alpha + 0.12)
+    ? Math.min(0.95, alpha + 0.1)
     : Math.min(0.99, alpha + 0.06);
 
   if (isDark) {
     root.style.setProperty(
       '--spil-glass-bg',
-      `rgba(2, 6, 23, ${alpha})`
+      `rgba(19, 33, 61, ${alpha})`
     );
     root.style.setProperty(
       '--spil-glass-bar-bg',
-      `rgba(2, 6, 23, ${barAlpha})`
+      `rgba(17, 30, 56, ${barAlpha})`
     );
     root.style.setProperty(
       '--spil-glass-modal-bg',
-      `rgba(2, 6, 23, ${modalAlpha})`
+      `rgba(16, 28, 52, ${modalAlpha})`
     );
     root.style.setProperty(
       '--spil-glass-tile-bg',
-      `rgba(15, 23, 42, ${Math.min(0.9, alpha + 0.08)})`
+      `rgba(26, 44, 78, ${Math.min(0.92, alpha + 0.08)})`
     );
   } else {
     root.style.setProperty(

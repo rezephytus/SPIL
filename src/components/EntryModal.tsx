@@ -31,15 +31,19 @@ import {
 } from '../types/spil';
 import {
   buildVenueCourtNames,
+  calculateCourtDatePrice,
   computeNetHourlyRate,
-  countMembershipSessionDays,
   formatRupiah,
   formatTanggalPendek,
   generateOperationalTimeSlots,
   getBookingActiveSlotsForDateCourt,
+  getIndonesianWeekday,
   getLocalIsoDate,
   getLocalIsoMonth,
   getOccupiedTimeSlots,
+  getSlotHoursFraction,
+  isHolidayDate,
+  resolveSlotHourlyRate,
 } from '../utils/format';
 import { GlassDatePicker, GlassMultiDatePicker } from './GlassDatePicker';
 import { GlassDaysDropdown } from './GlassDaysDropdown';
@@ -73,7 +77,8 @@ interface EntryModalProps {
   onSaveBooking: (
     data: Omit<ScheduleBooking, 'id' | 'createdAt'>,
     existingId?: string,
-    multiplePlayDates?: string[]
+    multiplePlayDates?: string[],
+    amountsByDate?: Record<string, number>
   ) => void;
   onRescheduleBooking?: (payload: RescheduleBookingPayload) => void;
 }
@@ -81,6 +86,7 @@ interface EntryModalProps {
 const SCHEDULE_TABS: { id: ScheduleType; label: string }[] = [
   { id: 'regular', label: 'Regular' },
   { id: 'membership', label: 'Membership' },
+  { id: 'free', label: 'Free Book' },
   { id: 'internal', label: 'Internal' },
 ];
 
@@ -427,7 +433,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     jamCarouselX,
   ]);
 
-  const isMultiRegular = scheduleType === 'regular' && !editingBooking;
+  const isMultiDateMode = scheduleType !== 'membership' && !editingBooking;
 
   // Occupied slots computed per individual court
   const occupiedSlotsByCourt = useMemo(() => {
@@ -439,7 +445,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         selectedCourts: [court],
         scheduleType,
         playDate,
-        playDates: isMultiRegular ? playDates : undefined,
+        playDates: isMultiDateMode ? playDates : undefined,
         membershipMonth,
         membershipDays,
         ignoreBookingId: editingBooking?.id,
@@ -453,7 +459,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     scheduleType,
     playDate,
     playDates,
-    isMultiRegular,
+    isMultiDateMode,
     membershipMonth,
     membershipDays,
     editingBooking?.id,
@@ -568,25 +574,61 @@ export const EntryModal: React.FC<EntryModalProps> = ({
   }, [orderedSelectedCourts, occupiedSlotsByCourt]);
 
   const pricingSummary = useMemo(() => {
-    const hourlyRate = venueSettings.hourlyRate || 0;
-    const slotHours = (venueSettings.slotDurationMinutes || 60) / 60;
-    const totalCourtSlots = orderedSelectedCourts.reduce((sum, c, idx) => {
+    const baseRate = venueSettings.hourlyRate || 0;
+    const hasAnyRule = (venueSettings.priceRules ?? []).some(
+      (r) => r.enabled && r.hourlyRate > 0
+    );
+    const hasAnyRate = baseRate > 0 || hasAnyRule;
+    const isNoCharge = scheduleType === 'internal' || scheduleType === 'free';
+
+    const activeCourtSlots: Record<string, string[]> = {};
+    let hoursPerSession = 0;
+
+    orderedSelectedCourts.forEach((c, idx) => {
       const sourceSlots =
         syncHours && idx > 0
           ? courtSlotsMap[orderedSelectedCourts[0]] ?? []
           : courtSlotsMap[c] ?? [];
       const occupied = occupiedSlotsByCourt[c];
-      const validCount = sourceSlots.filter((s) => !occupied?.has(s)).length;
-      return sum + validCount;
-    }, 0);
+      const validSlots = sourceSlots.filter((s) => !occupied?.has(s));
+      activeCourtSlots[c] = validSlots;
+      for (const s of validSlots) {
+        hoursPerSession += getSlotHoursFraction(s);
+      }
+    });
+    hoursPerSession = Math.round(hoursPerSession * 100) / 100;
 
-    const hoursPerSession = totalCourtSlots * slotHours;
-    const sessionDays =
-      scheduleType === 'membership'
-        ? countMembershipSessionDays(membershipMonth, membershipDays)
-        : 1;
-    const totalHours = hoursPerSession * sessionDays;
-    const grossPerSession = Math.round(hourlyRate * totalHours);
+    if (isNoCharge) {
+      const dateCount =
+        isMultiDateMode && playDates.length > 0 ? playDates.length : 1;
+      return {
+        hasAnyRate: false,
+        hourlyRate: 0,
+        minBaseRate: 0,
+        maxBaseRate: 0,
+        hoursPerSession,
+        sessionDays: 1,
+        totalHours: hoursPerSession,
+        grossPerSession: 0,
+        netHourlyRate: 0,
+        discountAmountPerSession: 0,
+        perSessionAmount: 0,
+        dateCount,
+        multiDateGrandTotal: 0,
+        activeScope: discountScope,
+        amountsByDate: {} as Record<string, number>,
+        perDateBreakdown: [] as {
+          iso: string;
+          isHoliday: boolean;
+          grossAmount: number;
+          netAmount: number;
+          appliedRules: string[];
+        }[],
+        appliedRules: [] as string[],
+        hasVariableDateRates: false,
+        hasHolidaySelected: false,
+      };
+    }
 
     const rawDisc = hasDiscount
       ? Number(discountValue.replace(/[^\d]/g, '')) || 0
@@ -595,54 +637,194 @@ export const EntryModal: React.FC<EntryModalProps> = ({
       discountType === 'percent' ? Math.min(100, rawDisc) : rawDisc;
     const activeScope: DiscountScope =
       scheduleType === 'membership' ? 'per_hour' : discountScope;
+    const discValToApply = hasDiscount && clampedDisc > 0 ? clampedDisc : 0;
 
-    let netHourlyRate = hourlyRate;
-    let perSessionAmount = grossPerSession;
-    let discountAmountPerSession = 0;
+    // Collect effective slot hourly rates across selected dates/courts/slots
+    const inspectedDates =
+      scheduleType === 'membership'
+        ? (() => {
+            const list: string[] = [];
+            if (membershipMonth && membershipDays.length > 0) {
+              const [yStr, mStr] = membershipMonth.split('-');
+              const y = Number(yStr);
+              const m = Number(mStr);
+              if (!Number.isNaN(y) && !Number.isNaN(m) && m >= 1 && m <= 12) {
+                const dim = new Date(y, m, 0).getDate();
+                for (let d = 1; d <= dim; d++) {
+                  const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                  if (membershipDays.includes(getIndonesianWeekday(iso))) {
+                    list.push(iso);
+                  }
+                }
+              }
+            }
+            return list;
+          })()
+        : isMultiDateMode && playDates.length > 0
+          ? playDates
+          : playDate
+            ? [playDate]
+            : [getLocalIsoDate()];
 
-    if (hourlyRate > 0 && hasDiscount && clampedDisc > 0) {
-      if (activeScope === 'per_hour') {
-        netHourlyRate = computeNetHourlyRate(
-          hourlyRate,
-          discountType,
-          clampedDisc
-        );
-        perSessionAmount = Math.round(netHourlyRate * totalHours);
-        discountAmountPerSession = Math.max(
-          0,
-          grossPerSession - perSessionAmount
-        );
-      } else {
-        discountAmountPerSession =
-          discountType === 'percent'
-            ? Math.round((grossPerSession * clampedDisc) / 100)
-            : clampedDisc;
-        perSessionAmount = Math.max(
-          0,
-          grossPerSession - discountAmountPerSession
-        );
+    const slotRatesObserved: number[] = [];
+    const appliedRulesUnion = new Set<string>();
+    const hasHolidaySelected = inspectedDates.some((iso) =>
+      isHolidayDate(iso, venueSettings)
+    );
+
+    const rateInspectionDates =
+      inspectedDates.length > 0 ? inspectedDates : [playDate || getLocalIsoDate()];
+    for (const iso of rateInspectionDates) {
+      for (const court of orderedSelectedCourts) {
+        for (const slot of activeCourtSlots[court] ?? []) {
+          const { rate, rule } = resolveSlotHourlyRate(
+            venueSettings,
+            iso,
+            court,
+            slot
+          );
+          slotRatesObserved.push(rate);
+          if (rule?.label) appliedRulesUnion.add(rule.label);
+        }
       }
     }
 
-    const dateCount =
-      isMultiRegular && playDates.length > 0 ? playDates.length : 1;
+    const minBaseRate =
+      slotRatesObserved.length > 0 ? Math.min(...slotRatesObserved) : baseRate;
+    const maxBaseRate =
+      slotRatesObserved.length > 0 ? Math.max(...slotRatesObserved) : baseRate;
+    const netHourlyRate =
+      activeScope === 'per_hour' && discValToApply > 0
+        ? computeNetHourlyRate(minBaseRate, discountType, discValToApply)
+        : minBaseRate;
+
+    if (scheduleType === 'membership') {
+      const sessionDays = inspectedDates.length;
+      let grossPerSession = 0;
+      let perSessionAmount = 0;
+      let totalHours = 0;
+
+      for (const iso of inspectedDates) {
+        const res = calculateCourtDatePrice({
+          venue: venueSettings,
+          isoDate: iso,
+          courts: orderedSelectedCourts,
+          activeCourtSlots,
+          scheduleType: 'membership',
+          discountType,
+          discountValue: discValToApply,
+          discountScope: 'per_hour',
+        });
+        grossPerSession += res.grossAmount;
+        perSessionAmount += res.netAmount;
+        totalHours += res.totalHours;
+        res.appliedRules.forEach((lbl) => appliedRulesUnion.add(lbl));
+      }
+
+      totalHours = Math.round(totalHours * 100) / 100;
+      const discountAmountPerSession = Math.max(
+        0,
+        grossPerSession - perSessionAmount
+      );
+
+      return {
+        hasAnyRate,
+        hourlyRate: minBaseRate,
+        minBaseRate,
+        maxBaseRate,
+        hoursPerSession,
+        sessionDays,
+        totalHours,
+        grossPerSession,
+        netHourlyRate,
+        discountAmountPerSession,
+        perSessionAmount,
+        dateCount: 1,
+        multiDateGrandTotal: perSessionAmount,
+        activeScope: 'per_hour' as DiscountScope,
+        amountsByDate: {} as Record<string, number>,
+        perDateBreakdown: [] as {
+          iso: string;
+          isHoliday: boolean;
+          grossAmount: number;
+          netAmount: number;
+          appliedRules: string[];
+        }[],
+        appliedRules: Array.from(appliedRulesUnion),
+        hasVariableDateRates: false,
+        hasHolidaySelected,
+      };
+    }
+
+    // Regular (single or multi-date)
+    const amountsByDate: Record<string, number> = {};
+    const perDateBreakdown: {
+      iso: string;
+      isHoliday: boolean;
+      grossAmount: number;
+      netAmount: number;
+      appliedRules: string[];
+    }[] = [];
+
+    for (const iso of inspectedDates) {
+      const res = calculateCourtDatePrice({
+        venue: venueSettings,
+        isoDate: iso,
+        courts: orderedSelectedCourts,
+        activeCourtSlots,
+        scheduleType: 'regular',
+        discountType,
+        discountValue: discValToApply,
+        discountScope: activeScope,
+      });
+      amountsByDate[iso] = res.netAmount;
+      perDateBreakdown.push({
+        iso,
+        isHoliday: isHolidayDate(iso, venueSettings),
+        grossAmount: res.grossAmount,
+        netAmount: res.netAmount,
+        appliedRules: res.appliedRules,
+      });
+      res.appliedRules.forEach((lbl) => appliedRulesUnion.add(lbl));
+    }
+
+    const grossPerSession = perDateBreakdown[0]?.grossAmount ?? 0;
+    const perSessionAmount = perDateBreakdown[0]?.netAmount ?? 0;
+    const discountAmountPerSession = Math.max(
+      0,
+      grossPerSession - perSessionAmount
+    );
+    const multiDateGrandTotal = perDateBreakdown.reduce(
+      (sum, item) => sum + item.netAmount,
+      0
+    );
+    const hasVariableDateRates =
+      perDateBreakdown.length > 1 &&
+      new Set(perDateBreakdown.map((d) => d.netAmount)).size > 1;
 
     return {
-      hourlyRate,
+      hasAnyRate,
+      hourlyRate: minBaseRate,
+      minBaseRate,
+      maxBaseRate,
       hoursPerSession,
-      sessionDays,
-      totalHours,
+      sessionDays: 1,
+      totalHours: hoursPerSession,
       grossPerSession,
       netHourlyRate,
       discountAmountPerSession,
       perSessionAmount,
-      dateCount,
-      multiDateGrandTotal: perSessionAmount * dateCount,
+      dateCount: perDateBreakdown.length || 1,
+      multiDateGrandTotal,
       activeScope,
+      amountsByDate,
+      perDateBreakdown,
+      appliedRules: Array.from(appliedRulesUnion),
+      hasVariableDateRates,
+      hasHolidaySelected,
     };
   }, [
-    venueSettings.hourlyRate,
-    venueSettings.slotDurationMinutes,
+    venueSettings,
     orderedSelectedCourts,
     syncHours,
     courtSlotsMap,
@@ -654,8 +836,9 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     discountValue,
     discountType,
     discountScope,
-    isMultiRegular,
-    playDates.length,
+    isMultiDateMode,
+    playDates,
+    playDate,
   ]);
 
   const applyDiscountPreset = (preset: VenueDiscountPreset) => {
@@ -720,7 +903,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
           setUseDiscountNote(false);
           setDiscountNote('');
         }
-      } else if (nextType === 'regular') {
+      } else {
         setDiscountScope('total');
         setHasDiscount(false);
         setDiscountType('nominal');
@@ -730,6 +913,11 @@ export const EntryModal: React.FC<EntryModalProps> = ({
       }
     } else if (nextType === 'membership') {
       setDiscountScope('per_hour');
+    } else if (nextType === 'free' || nextType === 'internal') {
+      setHasDiscount(false);
+      setDiscountValue('');
+      setUseDiscountNote(false);
+      setDiscountNote('');
     }
   };
 
@@ -754,7 +942,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
       selectedCourts: [court],
       scheduleType,
       playDate,
-      playDates: isMultiRegular ? playDates : undefined,
+      playDates: isMultiDateMode ? playDates : undefined,
       membershipMonth,
       membershipDays,
       ignoreBookingId: editingBooking?.id,
@@ -983,7 +1171,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         setError('Pilih minimal 1 hari untuk jadwal membership.');
         return;
       }
-    } else if (isMultiRegular) {
+    } else if (isMultiDateMode) {
       if (playDates.length === 0) {
         setError('Pilih minimal 1 tanggal main.');
         return;
@@ -1032,18 +1220,25 @@ export const EntryModal: React.FC<EntryModalProps> = ({
       unionSlotsSet.has(s)
     );
 
+    const isNoChargeType =
+      scheduleType === 'internal' || scheduleType === 'free';
     const inputTodayIso = getLocalIsoDate(0);
-    const resolvedPaymentDate =
+    const resolvedPaymentDate = isNoChargeType
+      ? ''
+      : paymentDate.trim() || inputTodayIso;
+    const resolvedPaymentMethod =
       scheduleType === 'internal'
-        ? ''
-        : paymentDate.trim() || inputTodayIso;
+        ? '-'
+        : scheduleType === 'free'
+          ? 'Free Book'
+          : paymentMethod;
 
     let resolvedDiscountType: DiscountType | undefined;
     let resolvedDiscountValue: number | undefined;
     let resolvedDiscountScope: DiscountScope | undefined;
     let resolvedDiscountNote: string | undefined;
 
-    if (scheduleType !== 'internal' && hasDiscount) {
+    if (!isNoChargeType && hasDiscount) {
       const numericDiscount = Number(discountValue.replace(/[^\d]/g, ''));
       if (!numericDiscount || numericDiscount <= 0) {
         setError(
@@ -1068,12 +1263,11 @@ export const EntryModal: React.FC<EntryModalProps> = ({
       resolvedDiscountNote = useDiscountNote ? discountNote.trim() : undefined;
     }
 
-    const resolvedAmount =
-      scheduleType === 'internal'
-        ? 0
-        : venueSettings.hourlyRate > 0
-          ? pricingSummary.perSessionAmount
-          : (editingBooking?.amount ?? 0);
+    const resolvedAmount = isNoChargeType
+      ? 0
+      : pricingSummary.hasAnyRate
+        ? pricingSummary.perSessionAmount
+        : (editingBooking?.amount ?? 0);
 
     onSaveBooking(
       {
@@ -1081,7 +1275,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         playDate:
           scheduleType === 'membership'
             ? `${membershipMonth}-01`
-            : isMultiRegular
+            : isMultiDateMode
               ? playDates[0]
               : playDate,
         membershipMonth:
@@ -1093,7 +1287,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         courts: orderedSelectedCourts,
         timeSlots: unionTimeSlots,
         courtTimeSlots: finalCourtTimeSlots,
-        paymentMethod,
+        paymentMethod: resolvedPaymentMethod,
         paymentDate: resolvedPaymentDate,
         discountType: resolvedDiscountType,
         discountValue: resolvedDiscountValue,
@@ -1103,7 +1297,10 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         notes: notes.trim(),
       },
       editingBooking?.id,
-      isMultiRegular ? playDates : undefined
+      isMultiDateMode ? playDates : undefined,
+      scheduleType === 'regular' && pricingSummary.hasAnyRate
+        ? pricingSummary.amountsByDate
+        : undefined
     );
     onClose();
   };
@@ -1284,11 +1481,21 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                   <div className="p-4 rounded-2xl bg-white/75 dark:bg-slate-950/45 border border-slate-900/10 dark:border-white/10 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <div className="text-xs font-semibold text-slate-900 dark:text-white">
-                          {editingBooking.clubName.trim()
-                            ? `${editingBooking.clubName.trim()} - ${editingBooking.bookerName}`
-                            : editingBooking.bookerName}
-                        </div>
+                        {editingBooking.clubName.trim() &&
+                        editingBooking.clubName.trim() !== '-' ? (
+                          <div>
+                            <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                              {editingBooking.clubName.trim()}
+                            </div>
+                            <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                              PIC: {editingBooking.bookerName}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                            {editingBooking.bookerName}
+                          </div>
+                        )}
                         <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                           Jadwal asal: {formatTanggalPendek(editSlotContext.date)} ·{' '}
                           {editSlotContext.court}
@@ -1443,8 +1650,8 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                 </div>
               ) : (
                 <>
-              {/* 3-Tab Switcher: Regular | Membership | Internal */}
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/10 dark:border-white/10">
+              {/* 4-Tab Switcher: Regular | Membership | Free Book | Internal */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-white/90 dark:bg-slate-950/60 backdrop-blur-[var(--spil-blur,8px)] border border-slate-900/10 dark:border-white/10">
                 {SCHEDULE_TABS.map((tab) => {
                   const active = scheduleType === tab.id;
                   return (
@@ -1475,7 +1682,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                 })}
               </div>
 
-              {/* Tanggal Main (Regular/Internal) vs Bulan + Hari Dropdown (Membership) */}
+              {/* Tanggal Main (Regular/Free Book/Internal) vs Bulan + Hari Dropdown (Membership) */}
               <AnimatePresence mode="wait" initial={false}>
                 {scheduleType === 'membership' ? (
                   <motion.div
@@ -1509,7 +1716,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                       />
                     </div>
                   </motion.div>
-                ) : isMultiRegular ? (
+                ) : isMultiDateMode ? (
                   <motion.div
                     key="multi-date-row"
                     initial={{ opacity: 0, y: 4 }}
@@ -1522,7 +1729,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                         Tanggal Main
                       </label>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Bisa pilih beberapa tanggal rutin
+                        Bisa pilih beberapa tanggal sekaligus
                       </span>
                     </div>
                     <GlassMultiDatePicker
@@ -1561,36 +1768,47 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                 )}
               </AnimatePresence>
 
-              {/* Nama Pemesan & Nama Klub */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Nama Pemesan
-                  </label>
-                  <input
-                    type="text"
-                    value={bookerName}
-                    onChange={(e) => setBookerName(e.target.value)}
-                    placeholder="Contoh: Raka Pratama"
-                    className={inputBaseClass}
-                  />
-                </div>
+              {/* Nama Klub (Utama jika diisi) & Nama Pemesan / PIC */}
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Nama Klub{' '}
+                      <span className="text-slate-500 dark:text-slate-400 font-normal">
+                        (Opsional · Utama jika diisi)
+                      </span>
+                    </label>
+                    <input
+                      type="text"
+                      value={clubName}
+                      onChange={(e) => setClubName(e.target.value)}
+                      placeholder="Contoh: PB Victory Badminton"
+                      className={inputBaseClass}
+                    />
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Nama Klub{' '}
-                    <span className="text-slate-500 dark:text-slate-400 font-normal">
-                      (Opsional)
-                    </span>
-                  </label>
-                  <input
-                    type="text"
-                    value={clubName}
-                    onChange={(e) => setClubName(e.target.value)}
-                    placeholder="Kosongkan jika tidak ada"
-                    className={inputBaseClass}
-                  />
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      {clubName.trim() ? 'Nama PIC Klub / Pemesan' : 'Nama Pemesan'}
+                    </label>
+                    <input
+                      type="text"
+                      value={bookerName}
+                      onChange={(e) => setBookerName(e.target.value)}
+                      placeholder={
+                        clubName.trim()
+                          ? 'Contoh: Raka Pratama (PIC)'
+                          : 'Contoh: Raka Pratama'
+                      }
+                      className={inputBaseClass}
+                    />
+                  </div>
                 </div>
+                {clubName.trim() && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Nama Klub ditampilkan utama pada jadwal &amp; daftar pemesanan, dengan Nama PIC di bawahnya.
+                  </p>
+                )}
               </div>
 
               {/* Pilih Lapangan (Checkbox tanpa icon checkbox, 2 atau 3 kolom per baris) */}
@@ -1840,9 +2058,9 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                 )}
               </div>
 
-              {/* Bagian Pembayaran */}
+              {/* Bagian Pembayaran / Free Book / Internal */}
               <AnimatePresence mode="wait" initial={false}>
-                {scheduleType !== 'internal' ? (
+                {scheduleType === 'regular' || scheduleType === 'membership' ? (
                   <motion.div
                     key="payment-section"
                     initial={{ opacity: 0, y: 6 }}
@@ -2205,15 +2423,37 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                     </div>
 
                     {/* Ringkasan Tarif & Total Otomatis */}
-                    {pricingSummary.hourlyRate > 0 && (
+                    {pricingSummary.hasAnyRate && (
                       <div className="pt-3.5 border-t border-slate-900/10 dark:border-white/10">
                         <div className="px-3.5 py-3 rounded-xl bg-white/75 dark:bg-slate-950/55 border border-slate-900/10 dark:border-white/10 space-y-1.5 text-xs">
+                          {(pricingSummary.appliedRules.length > 0 ||
+                            pricingSummary.hasHolidaySelected) && (
+                            <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                              {pricingSummary.hasHolidaySelected && (
+                                <span className="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+                                  Tanggal Merah / Libur
+                                </span>
+                              )}
+                              {pricingSummary.appliedRules.map((lbl) => (
+                                <span
+                                  key={lbl}
+                                  className="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-[var(--spil-accent-soft)] text-[var(--spil-accent-text)]"
+                                >
+                                  Tarif: {lbl}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
                           <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
                             <span>Tarif per jam</span>
                             <span className="font-mono-tabular font-semibold text-slate-900 dark:text-slate-100">
-                              {pricingSummary.activeScope === 'per_hour' &&
-                              pricingSummary.netHourlyRate <
-                                pricingSummary.hourlyRate ? (
+                              {pricingSummary.minBaseRate !==
+                              pricingSummary.maxBaseRate ? (
+                                `${formatRupiah(pricingSummary.minBaseRate)} – ${formatRupiah(pricingSummary.maxBaseRate)}/jam`
+                              ) : pricingSummary.activeScope === 'per_hour' &&
+                                pricingSummary.netHourlyRate <
+                                  pricingSummary.hourlyRate ? (
                                 <>
                                   <span className="line-through text-slate-400 dark:text-slate-500 mr-1.5 font-normal">
                                     {formatRupiah(pricingSummary.hourlyRate)}
@@ -2258,8 +2498,10 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 
                           <div className="pt-1.5 border-t border-slate-900/10 dark:border-white/10 flex items-center justify-between gap-2">
                             <span className="font-semibold text-slate-900 dark:text-white">
-                              {isMultiRegular && pricingSummary.dateCount > 1
-                                ? 'Tarif per Tanggal'
+                              {isMultiDateMode && pricingSummary.dateCount > 1
+                                ? pricingSummary.hasVariableDateRates
+                                  ? 'Tarif Tanggal Pertama'
+                                  : 'Tarif per Tanggal'
                                 : 'Estimasi Total'}
                             </span>
                             <span className="font-mono-tabular text-sm font-bold text-[var(--spil-accent-text)]">
@@ -2267,7 +2509,28 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                             </span>
                           </div>
 
-                          {isMultiRegular && pricingSummary.dateCount > 1 && (
+                          {isMultiDateMode &&
+                            pricingSummary.dateCount > 1 &&
+                            pricingSummary.hasVariableDateRates && (
+                              <div className="pt-1.5 space-y-1 border-t border-slate-900/5 dark:border-white/5">
+                                {pricingSummary.perDateBreakdown.map((item) => (
+                                  <div
+                                    key={item.iso}
+                                    className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300"
+                                  >
+                                    <span>
+                                      {formatTanggalPendek(item.iso)}
+                                      {item.isHoliday ? ' (Libur)' : ''}
+                                    </span>
+                                    <span className="font-mono-tabular font-medium text-slate-800 dark:text-slate-200">
+                                      {formatRupiah(item.netAmount)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                          {isMultiDateMode && pricingSummary.dateCount > 1 && (
                             <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
                               <span>
                                 Total {pricingSummary.dateCount} tanggal terpilih
@@ -2280,6 +2543,22 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                         </div>
                       </div>
                     )}
+                  </motion.div>
+                ) : scheduleType === 'free' ? (
+                  <motion.div
+                    key="free-book-info"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    className="px-4 py-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-900 dark:text-rose-200 space-y-1"
+                  >
+                    <div className="font-semibold">
+                      Free Book (Jadwal Pengganti / Bonus Venue)
+                    </div>
+                    <p className="text-[11px] text-rose-800/85 dark:text-rose-200/80 leading-relaxed">
+                      Digunakan untuk reschedule pengganti akibat kendala sistem, lapangan bocor, atau bonus gratis. Jadwal tetap tercatat di laporan tanpa nominal bayar &amp; durasi sewa, serta diberi warna penanda khusus.
+                    </p>
                   </motion.div>
                 ) : (
                   <motion.div
@@ -2336,7 +2615,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                     ? canPartialReschedule && editMode === 'reschedule_partial'
                       ? 'Simpan Reschedule'
                       : 'Simpan Perubahan'
-                    : isMultiRegular && playDates.length > 1
+                    : isMultiDateMode && playDates.length > 1
                       ? `Simpan ${playDates.length} Jadwal`
                       : 'Simpan Jadwal'}
                 </motion.button>

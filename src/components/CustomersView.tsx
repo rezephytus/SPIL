@@ -241,8 +241,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           return b.lastActivityIso.localeCompare(a.lastActivityIso);
         case 'bookingCount':
           return b.bookingCount - a.bookingCount || b.totalSpent - a.totalSpent;
-        case 'name':
-          return a.bookerName.localeCompare(b.bookerName);
+        case 'name': {
+          const nameA =
+            a.clubName && a.clubName !== '-' ? a.clubName : a.bookerName;
+          const nameB =
+            b.clubName && b.clubName !== '-' ? b.clubName : b.bookerName;
+          return nameA.localeCompare(nameB);
+        }
         case 'totalSpent':
         default:
           return b.totalSpent - a.totalSpent || b.bookingCount - a.bookingCount;
@@ -454,6 +459,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             {filteredCustomers.map((cust) => {
               const isSelected = selectedCustomer?.key === cust.key;
               const contact = customerContacts[cust.key];
+              const club = cust.clubName.trim();
+              const hasClub = club.length > 0 && club !== '-';
+              const primaryName = hasClub ? club : cust.bookerName;
               return (
                 <button
                   key={cust.key}
@@ -468,12 +476,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0 flex-1">
                       <div className="w-10 h-10 rounded-xl bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] flex items-center justify-center font-display text-xs font-bold shrink-0">
-                        {getInitials(cust.bookerName)}
+                        {getInitials(primaryName)}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                            {cust.bookerName}
+                            {primaryName}
                           </span>
                           {cust.activeThisMonth && (
                             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
@@ -488,7 +496,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                         </div>
 
                         <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          {cust.clubName || 'Pelanggan Individu'}
+                          {hasClub
+                            ? `PIC: ${cust.bookerName}`
+                            : 'Pelanggan Individu'}
                           {contact?.phone ? ` · ${contact.phone}` : ''}
                         </div>
 
@@ -525,22 +535,35 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               {/* Customer Profile Header */}
               <div className="p-4 sm:p-5 border-b border-slate-900/10 dark:border-white/10 space-y-4">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-12 h-12 rounded-2xl bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] flex items-center justify-center font-display text-base font-bold shrink-0">
-                      {getInitials(selectedCustomer.bookerName)}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-base font-bold text-slate-900 dark:text-white truncate">
-                        {selectedCustomer.bookerName}
+                  {(() => {
+                    const selectedClub = selectedCustomer.clubName.trim();
+                    const selectedHasClub =
+                      selectedClub.length > 0 && selectedClub !== '-';
+                    const headerPrimary = selectedHasClub
+                      ? selectedClub
+                      : selectedCustomer.bookerName;
+                    return (
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-12 h-12 rounded-2xl bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] flex items-center justify-center font-display text-base font-bold shrink-0">
+                          {getInitials(headerPrimary)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-base font-bold text-slate-900 dark:text-white truncate">
+                            {headerPrimary}
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {selectedHasClub
+                              ? `PIC: ${selectedCustomer.bookerName}`
+                              : 'Pelanggan Individu'}{' '}
+                            ·{' '}
+                            {activeTab === 'membership'
+                              ? 'Member Rutin'
+                              : 'Pelanggan Regular'}
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {selectedCustomer.clubName || 'Pelanggan Individu'} ·{' '}
-                        {activeTab === 'membership'
-                          ? 'Member Rutin'
-                          : 'Pelanggan Regular'}
-                      </div>
-                    </div>
-                  </div>
+                    );
+                  })()}
 
                   <button
                     type="button"

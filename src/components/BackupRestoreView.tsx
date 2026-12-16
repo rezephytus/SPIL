@@ -2,14 +2,17 @@ import React, { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   IoArchiveOutline,
+  IoCheckmarkCircleOutline,
   IoCloudDownloadOutline,
   IoCloudUploadOutline,
   IoDocumentTextOutline,
   IoRefreshOutline,
+  IoScanOutline,
   IoTrashOutline,
 } from 'react-icons/io5';
 import {
   ReportTemplateSettings,
+  RolePermissionsMap,
   ScheduleBooking,
   SpilEntry,
   StaffMember,
@@ -18,9 +21,14 @@ import {
   VenueSettings,
 } from '../types/spil';
 import {
+  ParsedBookingUploadResult,
+  parseBookingUploadFile,
+} from '../utils/bookingImport';
+import {
   exportBookingsToCsv,
   exportEntriesToCsv,
   exportEntriesToJson,
+  formatRupiah,
   getLocalIsoDate,
 } from '../utils/format';
 
@@ -33,6 +41,7 @@ export interface FullSpilBackupPayload {
   venueSettings?: VenueSettings;
   themeSettings?: ThemeSettings;
   staffMembers?: StaffMember[];
+  rolePermissions?: RolePermissionsMap;
   reportTemplate?: ReportTemplateSettings;
   userProfile?: UserProfile;
 }
@@ -43,9 +52,14 @@ interface BackupRestoreViewProps {
   venueSettings: VenueSettings;
   themeSettings: ThemeSettings;
   staffMembers: StaffMember[];
+  rolePermissions: RolePermissionsMap;
   reportTemplate: ReportTemplateSettings;
   userProfile: UserProfile;
   onRestoreBackup: (payload: Partial<FullSpilBackupPayload>) => void;
+  onImportBookingUpload?: (
+    payload: ParsedBookingUploadResult,
+    mode: 'merge' | 'replace'
+  ) => void;
   onResetSample: () => void;
   onClearAll: () => void;
 }
@@ -56,13 +70,16 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   venueSettings,
   themeSettings,
   staffMembers,
+  rolePermissions,
   reportTemplate,
   userProfile,
   onRestoreBackup,
+  onImportBookingUpload,
   onResetSample,
   onClearAll,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bookingUploadInputRef = useRef<HTMLInputElement | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -70,6 +87,12 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   const [confirmAction, setConfirmAction] = useState<'reset' | 'clear' | null>(
     null
   );
+  const [isScanningUpload, setIsScanningUpload] = useState(false);
+  const [uploadImportMode, setUploadImportMode] = useState<'merge' | 'replace'>(
+    'merge'
+  );
+  const [pendingUpload, setPendingUpload] =
+    useState<ParsedBookingUploadResult | null>(null);
 
   const handleDownloadFullBackup = () => {
     const payload: FullSpilBackupPayload = {
@@ -81,6 +104,7 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
       venueSettings,
       themeSettings,
       staffMembers,
+      rolePermissions,
       reportTemplate,
       userProfile,
     };
@@ -159,6 +183,11 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
           staffMembers: Array.isArray(parsed?.staffMembers)
             ? parsed.staffMembers
             : undefined,
+          rolePermissions:
+            parsed?.rolePermissions &&
+            typeof parsed.rolePermissions === 'object'
+              ? parsed.rolePermissions
+              : undefined,
           reportTemplate:
             parsed?.reportTemplate && typeof parsed.reportTemplate === 'object'
               ? parsed.reportTemplate
@@ -184,6 +213,45 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
     };
     reader.readAsText(file);
     e.target.value = '';
+  };
+
+  const handleBookingFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setStatusMessage(null);
+    setPendingUpload(null);
+    setIsScanningUpload(true);
+
+    try {
+      const result = await parseBookingUploadFile(file);
+      setPendingUpload(result);
+    } catch (err) {
+      setStatusMessage({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal memindai file data pemesanan. Pastikan format CSV, Excel, atau PDF valid.',
+      });
+    } finally {
+      setIsScanningUpload(false);
+    }
+  };
+
+  const handleConfirmBookingImport = () => {
+    if (!pendingUpload || !onImportBookingUpload) return;
+    onImportBookingUpload(pendingUpload, uploadImportMode);
+    const periodText =
+      pendingUpload.detectedPeriodMode === 'weekly' ? 'Mingguan' : 'Bulanan';
+    setStatusMessage({
+      type: 'success',
+      text: `Berhasil mengimpor ${pendingUpload.summary.bookingCount} pemesanan dan menyimpan format "${pendingUpload.scannedTemplate.fileName}" ke daftar pilihan Template Report (${periodText}).`,
+    });
+    setPendingUpload(null);
   };
 
   return (
@@ -420,6 +488,161 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
           </div>
         </section>
       </div>
+
+      {/* Upload Data Pemesanan & Scan Format Template (.CSV, .Excel, .PDF) */}
+      <section className="glass-surface rounded-2xl p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              Upload Data Pemesanan &amp; Scan Format Template
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+              Unggah file pemesanan (.CSV, .XLSX, .XLS, atau .PDF). Sistem otomatis membaca jadwal pemakaian sekaligus memindai format layout tabel agar muncul di daftar radio pilihan Template Report (Mingguan / Bulanan).
+            </p>
+          </div>
+          <IoScanOutline className="w-5 h-5 text-[var(--spil-accent-text)] shrink-0" />
+        </div>
+
+        <input
+          ref={bookingUploadInputRef}
+          type="file"
+          accept=".csv,.xlsx,.xls,.xlsm,.ods,.pdf"
+          onChange={handleBookingFileChange}
+          className="hidden"
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-xl p-1 bg-white/90 dark:bg-slate-950/60 border border-slate-900/10 dark:border-white/12 gap-1">
+            {(
+              [
+                { id: 'merge' as const, label: 'Gabungkan ke Data Aktif' },
+                { id: 'replace' as const, label: 'Ganti Semua Data Lama' },
+              ] as const
+            ).map((opt) => {
+              const active = uploadImportMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setUploadImportMode(opt.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] shadow-sm'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/10'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            disabled={isScanningUpload || !onImportBookingUpload}
+            onClick={() => bookingUploadInputRef.current?.click()}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-[var(--spil-accent)] hover:opacity-90 text-[var(--spil-accent-fg)] disabled:opacity-50 transition-opacity cursor-pointer whitespace-nowrap"
+          >
+            <IoCloudUploadOutline className="w-4 h-4 shrink-0" />
+            <span>
+              {isScanningUpload
+                ? 'Memindai File & Format...'
+                : 'Pilih File Pemesanan (.CSV / .Excel / .PDF)'}
+            </span>
+          </button>
+        </div>
+
+        {pendingUpload && (
+          <div className="rounded-xl border border-[var(--spil-accent)]/40 bg-[var(--spil-accent-soft)] p-4 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <IoCheckmarkCircleOutline className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {pendingUpload.scannedTemplate.fileName}
+                  </span>
+                  <span className="text-[10px] font-mono-tabular font-semibold uppercase px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/70 text-slate-700 dark:text-slate-200">
+                    {pendingUpload.scannedTemplate.fileExt}
+                  </span>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-800 dark:text-emerald-300">
+                    Tab {pendingUpload.detectedPeriodMode === 'weekly' ? 'Mingguan' : 'Bulanan'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1">
+                  Rentang data: {pendingUpload.summary.dateRangeLabel || '—'} · Struktur terdeteksi:{' '}
+                  {pendingUpload.scannedTemplate.rowCount}×{pendingUpload.scannedTemplate.colCount} sel ({pendingUpload.scannedTemplate.formulas.length} rumus)
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+              <div className="rounded-lg bg-white/80 dark:bg-slate-950/55 border border-slate-900/10 dark:border-white/10 p-2.5">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Total Jadwal
+                </div>
+                <div className="text-sm font-mono-tabular font-bold text-slate-900 dark:text-white mt-0.5">
+                  {pendingUpload.summary.bookingCount}
+                </div>
+              </div>
+              <div className="rounded-lg bg-white/80 dark:bg-slate-950/55 border border-slate-900/10 dark:border-white/10 p-2.5">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Regular / Mem
+                </div>
+                <div className="text-sm font-mono-tabular font-bold text-slate-900 dark:text-white mt-0.5">
+                  {pendingUpload.summary.regularCount} / {pendingUpload.summary.membershipCount}
+                </div>
+              </div>
+              <div className="rounded-lg bg-white/80 dark:bg-slate-950/55 border border-slate-900/10 dark:border-white/10 p-2.5">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Free Book
+                </div>
+                <div className="text-sm font-mono-tabular font-bold text-rose-700 dark:text-rose-300 mt-0.5">
+                  {pendingUpload.summary.freeCount}
+                </div>
+              </div>
+              <div className="rounded-lg bg-white/80 dark:bg-slate-950/55 border border-slate-900/10 dark:border-white/10 p-2.5">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Internal
+                </div>
+                <div className="text-sm font-mono-tabular font-bold text-slate-900 dark:text-white mt-0.5">
+                  {pendingUpload.summary.internalCount}
+                </div>
+              </div>
+              <div className="rounded-lg bg-white/80 dark:bg-slate-950/55 border border-slate-900/10 dark:border-white/10 p-2.5 col-span-2 sm:col-span-1">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Total Nominal
+                </div>
+                <div className="text-sm font-mono-tabular font-bold text-emerald-700 dark:text-emerald-300 mt-0.5 truncate">
+                  {formatRupiah(pendingUpload.summary.totalAmount)}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-900/10 dark:border-white/10">
+              <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                Template layout hasil scan akan otomatis ditambahkan ke radio pilihan di menu{' '}
+                <strong className="font-semibold">Template Report</strong>.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingUpload(null)}
+                  className="px-3 py-2 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmBookingImport}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
+                >
+                  Impor Pemesanan &amp; Simpan Template
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 };

@@ -1,16 +1,23 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  IoAddOutline,
   IoCalendarOutline,
   IoCheckmarkCircleOutline,
   IoCheckmarkDoneOutline,
+  IoCloudUploadOutline,
   IoCopyOutline,
   IoCreateOutline,
   IoDownloadOutline,
+  IoImageOutline,
+  IoOptionsOutline,
   IoReceiptOutline,
   IoSearchOutline,
   IoTimeOutline,
+  IoTrashOutline,
 } from 'react-icons/io5';
 import {
+  CustomerContact,
+  InvoiceExtraItem,
   ReportTemplateSettings,
   ScheduleBooking,
   UserProfile,
@@ -19,26 +26,51 @@ import {
 import {
   formatBulanTahun,
   formatRupiah,
-  formatTanggal,
   getLocalIsoDate,
 } from '../utils/format';
 import {
+  buildCustomerKey,
   buildInvoiceFromBooking,
   buildInvoiceSummaryText,
   ComputedInvoice,
   downloadBookingInvoicePdf,
+  resizeLogoImageToDataUrl,
+  resolveInvoiceHallName,
 } from '../utils/invoicePdf';
+import { InvoiceSheetPreview } from './InvoiceSheetPreview';
 
 export type InvoiceCategoryTab = 'membership' | 'regular';
 type PaymentStatusFilter = 'all' | 'paid' | 'unpaid';
+
+const QUICK_EXTRA_CATEGORIES = [
+  'Minuman',
+  'Shuttlecock',
+  'Perlengkapan',
+  'Snack',
+] as const;
 
 interface InvoiceViewProps {
   bookings: ScheduleBooking[];
   venueSettings: VenueSettings;
   reportTemplate: ReportTemplateSettings;
   userProfile: UserProfile;
+  customerContacts: Record<string, CustomerContact>;
   initialCategoryTab?: InvoiceCategoryTab;
   initialSelectedBookingId?: string | null;
+  onChangeReportTemplate: (next: ReportTemplateSettings) => void;
+  onUpdateBookingInvoice: (
+    bookingId: string,
+    updates: Partial<
+      Pick<
+        ScheduleBooking,
+        | 'amount'
+        | 'customerPhone'
+        | 'invoiceItems'
+        | 'invoiceExtraNote'
+        | 'paymentDate'
+      >
+    >
+  ) => void;
   onUpdateBookingPaymentDate: (bookingId: string, paymentDate: string) => void;
   onEditBooking: (booking: ScheduleBooking) => void;
 }
@@ -48,11 +80,15 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
   venueSettings,
   reportTemplate,
   userProfile,
+  customerContacts,
   initialCategoryTab,
   initialSelectedBookingId,
+  onChangeReportTemplate,
+  onUpdateBookingInvoice,
   onUpdateBookingPaymentDate,
   onEditBooking,
 }) => {
+  const logoFileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<InvoiceCategoryTab>(
     initialCategoryTab ?? 'membership'
   );
@@ -63,6 +99,15 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
     initialSelectedBookingId ?? null
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showEditorPanel, setShowEditorPanel] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
+
+  // Add Extra Item form state
+  const [newItemCategory, setNewItemCategory] = useState<string>('Minuman');
+  const [newItemName, setNewItemName] = useState<string>('');
+  const [newItemAmount, setNewItemAmount] = useState<string>('');
+
+  const resolvedHallName = resolveInvoiceHallName(venueSettings, reportTemplate);
 
   useEffect(() => {
     if (initialCategoryTab) {
@@ -77,7 +122,9 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
   }, [initialSelectedBookingId]);
 
   const allInvoices = useMemo(() => {
-    const billable = bookings.filter((b) => b.scheduleType !== 'internal');
+    const billable = bookings.filter(
+      (b) => b.scheduleType !== 'internal' && b.scheduleType !== 'free'
+    );
     const membershipSorted = billable
       .filter((b) => b.scheduleType === 'membership')
       .sort((a, b) => {
@@ -94,13 +141,13 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
 
     return {
       membership: membershipSorted.map((b, idx) =>
-        buildInvoiceFromBooking(b, venueSettings, idx)
+        buildInvoiceFromBooking(b, venueSettings, idx, resolvedHallName)
       ),
       regular: regularSorted.map((b, idx) =>
-        buildInvoiceFromBooking(b, venueSettings, idx)
+        buildInvoiceFromBooking(b, venueSettings, idx, resolvedHallName)
       ),
     };
-  }, [bookings, venueSettings]);
+  }, [bookings, resolvedHallName, venueSettings]);
 
   const tabInvoices = allInvoices[activeTab];
 
@@ -144,6 +191,7 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
         inv.booking.courts.join(' '),
         inv.booking.paymentMethod,
         inv.periodLabel,
+        ...(inv.extraItems.map((it) => `${it.category} ${it.name}`)),
       ]
         .join(' ')
         .toLowerCase();
@@ -190,8 +238,34 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
     return filteredInvoices[0];
   }, [filteredInvoices, selectedId]);
 
+  const resolvedSelectedPhone = useMemo(() => {
+    if (!selectedInvoice) return '';
+    const key = buildCustomerKey(
+      selectedInvoice.booking.bookerName,
+      selectedInvoice.booking.clubName
+    );
+    return (
+      selectedInvoice.booking.customerPhone?.trim() ||
+      customerContacts[key]?.phone?.trim() ||
+      ''
+    );
+  }, [customerContacts, selectedInvoice]);
+
   const handleCopySummary = async (invoice: ComputedInvoice) => {
-    const text = buildInvoiceSummaryText(invoice, venueSettings);
+    const key = buildCustomerKey(
+      invoice.booking.bookerName,
+      invoice.booking.clubName
+    );
+    const phone =
+      invoice.booking.customerPhone?.trim() ||
+      customerContacts[key]?.phone?.trim() ||
+      '';
+    const text = buildInvoiceSummaryText(
+      invoice,
+      venueSettings,
+      reportTemplate,
+      phone
+    );
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(invoice.booking.id);
@@ -199,7 +273,6 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
         setCopiedId((prev) => (prev === invoice.booking.id ? null : prev));
       }, 2200);
     } catch {
-      // Fallback via hidden textarea if clipboard API is restricted
       const ta = document.createElement('textarea');
       ta.value = text;
       ta.style.position = 'fixed';
@@ -214,6 +287,75 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
       }, 2200);
     }
   };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLogoError(null);
+    try {
+      const dataUrl = await resizeLogoImageToDataUrl(file);
+      onChangeReportTemplate({
+        ...reportTemplate,
+        invoiceLogoDataUrl: dataUrl,
+      });
+    } catch (err) {
+      setLogoError(
+        err instanceof Error ? err.message : 'Gagal memuat file gambar logo.'
+      );
+    }
+  };
+
+  const handleAddExtraItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedInvoice) return;
+    const category = newItemCategory.trim() || 'Minuman';
+    const name = newItemName.trim();
+    const numericAmount = Math.max(
+      0,
+      Math.round(Number(newItemAmount.replace(/[^\d]/g, '')) || 0)
+    );
+    if (!name) return;
+
+    const currentItems = selectedInvoice.booking.invoiceItems ?? [];
+    const nextItem: InvoiceExtraItem = {
+      id: `inv_item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      category,
+      name,
+      amount: numericAmount,
+    };
+
+    onUpdateBookingInvoice(selectedInvoice.booking.id, {
+      invoiceItems: [...currentItems, nextItem],
+    });
+    setNewItemName('');
+    setNewItemAmount('');
+  };
+
+  const handleUpdateExtraItem = (
+    itemId: string,
+    patch: Partial<Pick<InvoiceExtraItem, 'category' | 'name' | 'amount'>>
+  ) => {
+    if (!selectedInvoice) return;
+    const currentItems = selectedInvoice.booking.invoiceItems ?? [];
+    const nextItems = currentItems.map((it) =>
+      it.id === itemId ? { ...it, ...patch } : it
+    );
+    onUpdateBookingInvoice(selectedInvoice.booking.id, {
+      invoiceItems: nextItems,
+    });
+  };
+
+  const handleRemoveExtraItem = (itemId: string) => {
+    if (!selectedInvoice) return;
+    const currentItems = selectedInvoice.booking.invoiceItems ?? [];
+    onUpdateBookingInvoice(selectedInvoice.booking.id, {
+      invoiceItems: currentItems.filter((it) => it.id !== itemId),
+    });
+  };
+
+  const inputClass =
+    'w-full px-3 py-2 rounded-xl text-xs bg-white/90 dark:bg-slate-950/60 border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--spil-accent)]';
 
   return (
     <div className="space-y-4">
@@ -324,7 +466,7 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nomor invoice, nama pemesan, klub, atau lapangan..."
+            placeholder="Cari nomor invoice, nama pemesan, klub, item tambahan..."
             className="w-full pl-9 pr-3 py-2 rounded-xl text-xs bg-white/90 dark:bg-slate-950/60 border border-slate-900/12 dark:border-white/14 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--spil-accent)]"
           />
         </div>
@@ -374,7 +516,8 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
         <div className="glass-surface rounded-2xl p-8 text-center">
           <IoReceiptOutline className="w-10 h-10 mx-auto text-slate-400 dark:text-slate-500" />
           <div className="mt-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Belum ada invoice {activeTab === 'membership' ? 'Membership' : 'Regular Book'}
+            Belum ada invoice{' '}
+            {activeTab === 'membership' ? 'Membership' : 'Regular Book'}
           </div>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             {tabInvoices.length > 0
@@ -385,7 +528,7 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* Left: Invoice List */}
-          <div className="lg:col-span-6 glass-surface rounded-2xl overflow-hidden divide-y divide-slate-900/10 dark:divide-white/10 max-h-[620px] overflow-y-auto">
+          <div className="lg:col-span-5 glass-surface rounded-2xl overflow-hidden divide-y divide-slate-900/10 dark:divide-white/10 max-h-[680px] overflow-y-auto">
             {filteredInvoices.map((inv) => {
               const isSelected =
                 selectedInvoice?.booking.id === inv.booking.id;
@@ -415,16 +558,28 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
                         >
                           {inv.paymentStatusLabel}
                         </span>
-                      </div>
-                      <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {inv.booking.bookerName}
-                        {inv.booking.clubName.trim() && (
-                          <span className="font-normal text-slate-500 dark:text-slate-400">
-                            {' '}
-                            · {inv.booking.clubName.trim()}
+                        {inv.extraItems.length > 0 && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                            +{inv.extraItems.length} item
                           </span>
                         )}
                       </div>
+                      {(() => {
+                        const club = inv.booking.clubName.trim();
+                        const hasClub = club.length > 0 && club !== '-';
+                        return (
+                          <div className="mt-1 min-w-0">
+                            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {hasClub ? club : inv.booking.bookerName}
+                            </div>
+                            {hasClub && (
+                              <div className="text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
+                                PIC: {inv.booking.bookerName}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                       <div className="mt-1 flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 flex-wrap">
                         <span className="inline-flex items-center gap-1">
                           <IoCalendarOutline className="w-3.5 h-3.5 shrink-0" />
@@ -454,9 +609,9 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
             })}
           </div>
 
-          {/* Right: Live Formal Invoice Sheet Preview */}
+          {/* Right: Live Preview & Inline Editor */}
           {selectedInvoice && (
-            <div className="lg:col-span-6 glass-surface rounded-2xl overflow-hidden">
+            <div className="lg:col-span-7 glass-surface rounded-2xl overflow-hidden">
               {/* Top Action Toolbar */}
               <div className="px-4 py-3 border-b border-slate-900/10 dark:border-white/10 flex items-center justify-between gap-2 flex-wrap bg-white/60 dark:bg-slate-950/40">
                 <div className="min-w-0">
@@ -471,6 +626,21 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"
+                    onClick={() => setShowEditorPanel((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      showEditorPanel
+                        ? 'bg-[var(--spil-accent-soft)] border-[var(--spil-accent)] text-[var(--spil-accent-text)]'
+                        : 'bg-white/90 dark:bg-slate-950/60 border-slate-900/12 dark:border-white/14 text-slate-700 dark:text-slate-200 hover:border-[var(--spil-accent)]'
+                    }`}
+                  >
+                    <IoOptionsOutline className="w-3.5 h-3.5" />
+                    <span>
+                      {showEditorPanel ? 'Tutup Editor' : 'Edit Logo & Item'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleCopySummary(selectedInvoice)}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-white/90 dark:bg-slate-950/60 border border-slate-900/12 dark:border-white/14 text-slate-700 dark:text-slate-200 hover:border-[var(--spil-accent)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
@@ -482,7 +652,7 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
                     ) : (
                       <>
                         <IoCopyOutline className="w-3.5 h-3.5" />
-                        <span>Salin Teks</span>
+                        <span>Salin</span>
                       </>
                     )}
                   </button>
@@ -493,7 +663,7 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-white/90 dark:bg-slate-950/60 border border-slate-900/12 dark:border-white/14 text-slate-700 dark:text-slate-200 hover:border-[var(--spil-accent)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <IoCreateOutline className="w-3.5 h-3.5" />
-                    <span>Edit</span>
+                    <span>Jadwal</span>
                   </button>
 
                   <button
@@ -503,7 +673,8 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
                         selectedInvoice,
                         venueSettings,
                         reportTemplate,
-                        userProfile
+                        userProfile,
+                        resolvedSelectedPhone
                       )
                     }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
@@ -514,161 +685,120 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
                 </div>
               </div>
 
-              {/* Invoice Document Sheet */}
-              <div className="p-4 sm:p-5 space-y-4">
-                {/* Kop Venue & Status */}
-                <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-900/10 dark:border-white/10">
-                  <div className="min-w-0">
-                    <div className="font-display text-base font-bold text-slate-900 dark:text-white">
-                      {venueSettings.venueName || 'SPIL Arena'}
+              {/* Editor Panel for Logo, Nama Hall, Footer, Phone, Court Price, Extra Items */}
+              {showEditorPanel && (
+                <div className="p-4 sm:p-5 border-b border-slate-900/10 dark:border-white/10 bg-white/55 dark:bg-slate-950/45 space-y-4">
+                  {/* Branding Section */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--spil-accent-text)]">
+                        Identitas &amp; Branding Invoice (Semua Invoice)
+                      </span>
+                      <input
+                        ref={logoFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleLogoUpload}
+                        className="hidden"
+                      />
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {reportTemplate.venueAddress ||
-                        'Sistem Pencatatan Income & Jadwal Lapangan'}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                      <div className="sm:col-span-5 flex items-center gap-2.5">
+                        <div className="w-16 h-12 rounded-xl border border-slate-900/12 dark:border-white/14 bg-white flex items-center justify-center overflow-hidden shrink-0">
+                          {reportTemplate.invoiceLogoDataUrl ? (
+                            <img
+                              src={reportTemplate.invoiceLogoDataUrl}
+                              alt="Logo Invoice"
+                              className="max-w-full max-h-full object-contain"
+                            />
+                          ) : (
+                            <IoImageOutline className="w-5 h-5 text-slate-400" />
+                          )}
+                        </div>
+                        <div className="flex flex-col gap-1 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => logoFileInputRef.current?.click()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+                          >
+                            <IoCloudUploadOutline className="w-3.5 h-3.5" />
+                            <span>
+                              {reportTemplate.invoiceLogoDataUrl
+                                ? 'Ganti Logo'
+                                : 'Upload Logo'}
+                            </span>
+                          </button>
+                          {reportTemplate.invoiceLogoDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onChangeReportTemplate({
+                                  ...reportTemplate,
+                                  invoiceLogoDataUrl: '',
+                                })
+                              }
+                              className="text-[10.5px] font-semibold text-rose-600 dark:text-rose-400 hover:underline text-left cursor-pointer"
+                            >
+                              Hapus Logo
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="sm:col-span-7 space-y-2">
+                        <div>
+                          <label className="block text-[10.5px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                            Nama Hall di Invoice
+                          </label>
+                          <input
+                            type="text"
+                            value={reportTemplate.invoiceHallName ?? ''}
+                            onChange={(e) =>
+                              onChangeReportTemplate({
+                                ...reportTemplate,
+                                invoiceHallName: e.target.value,
+                              })
+                            }
+                            placeholder={
+                              venueSettings.venueName || 'Champions Badminton Hall'
+                            }
+                            className={inputClass}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10.5px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                            Catatan Bawah / Footer Invoice
+                          </label>
+                          <input
+                            type="text"
+                            value={reportTemplate.invoiceFooterText ?? ''}
+                            onChange={(e) =>
+                              onChangeReportTemplate({
+                                ...reportTemplate,
+                                invoiceFooterText: e.target.value,
+                              })
+                            }
+                            placeholder={`Terimakasih sudah memesan dan bermain di ${resolvedHallName}.`}
+                            className={inputClass}
+                          />
+                        </div>
+                      </div>
                     </div>
-                    {(userProfile.phone || userProfile.email) && (
-                      <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 mt-0.5">
-                        {[userProfile.phone, userProfile.email]
-                          .filter(Boolean)
-                          .join(' · ')}
+
+                    {logoError && (
+                      <div className="text-[11px] text-rose-600 dark:text-rose-400">
+                        {logoError}
                       </div>
                     )}
                   </div>
 
-                  <div className="text-right shrink-0">
-                    <div className="text-[11px] font-bold tracking-wider uppercase text-[var(--spil-accent-text)]">
-                      {selectedInvoice.category === 'membership'
-                        ? 'Invoice Membership'
-                        : 'Invoice Regular Book'}
-                    </div>
-                    <div
-                      className={`mt-1 inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-lg ${
-                        selectedInvoice.isPaid
-                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                      }`}
-                    >
-                      <IoCheckmarkCircleOutline className="w-3.5 h-3.5" />
-                      <span>{selectedInvoice.paymentStatusLabel}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Bill-To & Metadata Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl p-3 bg-white/80 dark:bg-slate-950/50 border border-slate-900/10 dark:border-white/10">
-                  <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                      Ditagihkan Kepada
-                    </div>
-                    <div className="mt-1 text-sm font-bold text-slate-900 dark:text-white">
-                      {selectedInvoice.booking.bookerName}
-                    </div>
-                    <div className="text-xs text-slate-600 dark:text-slate-300">
-                      {selectedInvoice.booking.clubName.trim() ||
-                        'Pelanggan Individu'}
-                    </div>
-                    <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      Jadwal: {selectedInvoice.periodLabel}
-                    </div>
-                  </div>
-
-                  <div className="sm:text-right space-y-1 text-xs">
-                    <div>
-                      <span className="text-slate-500 dark:text-slate-400">
-                        Terbit:{' '}
+                  {/* Per-Invoice Data Pemesan & Sewa Lapangan */}
+                  <div className="pt-3 border-t border-slate-900/10 dark:border-white/10 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                        Data Pemesan &amp; Biaya Sewa Lapangan
                       </span>
-                      <span className="font-mono-tabular font-medium text-slate-800 dark:text-slate-200">
-                        {formatTanggal(selectedInvoice.issueDate)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 dark:text-slate-400">
-                        Metode:{' '}
-                      </span>
-                      <span className="font-medium text-slate-800 dark:text-slate-200">
-                        {selectedInvoice.booking.paymentMethod || '-'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 dark:text-slate-400">
-                        Tgl Bayar:{' '}
-                      </span>
-                      <span className="font-mono-tabular font-medium text-slate-800 dark:text-slate-200">
-                        {selectedInvoice.booking.paymentDate
-                          ? formatTanggal(selectedInvoice.booking.paymentDate)
-                          : 'Menunggu pembayaran'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Line Items Table */}
-                <div className="rounded-xl overflow-hidden border border-slate-900/10 dark:border-white/10">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="bg-white/90 dark:bg-slate-950/70 border-b border-slate-900/10 dark:border-white/10 text-slate-500 dark:text-slate-400">
-                        <th className="text-left font-semibold px-3 py-2">
-                          Lapangan & Jam
-                        </th>
-                        <th className="text-center font-semibold px-2 py-2 whitespace-nowrap">
-                          Durasi
-                        </th>
-                        <th className="text-right font-semibold px-3 py-2 whitespace-nowrap">
-                          Subtotal
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-900/10 dark:divide-white/10">
-                      {selectedInvoice.lines.map((line) => (
-                        <tr key={line.court}>
-                          <td className="px-3 py-2.5 align-top">
-                            <div className="font-semibold text-slate-900 dark:text-slate-100">
-                              {line.court}
-                            </div>
-                            <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 mt-0.5">
-                              {line.slots.join(', ')}
-                            </div>
-                          </td>
-                          <td className="px-2 py-2.5 text-center align-top font-mono-tabular text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                            {selectedInvoice.category === 'membership'
-                              ? `${line.sessionDays} hr × ${line.hoursPerSession} jam`
-                              : `${line.totalHours} jam`}
-                          </td>
-                          <td className="px-3 py-2.5 text-right align-top font-mono-tabular font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                            {formatRupiah(line.lineGross)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Summary & Payment Action */}
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
-                  <div className="space-y-1.5 text-xs text-slate-500 dark:text-slate-400 flex-1">
-                    {selectedInvoice.discountNote && (
-                      <div>
-                        <span className="font-semibold text-slate-700 dark:text-slate-300">
-                          Promo:{' '}
-                        </span>
-                        {selectedInvoice.discountNote}
-                      </div>
-                    )}
-                    {selectedInvoice.booking.notes.trim() && (
-                      <div>
-                        <span className="font-semibold text-slate-700 dark:text-slate-300">
-                          Catatan:{' '}
-                        </span>
-                        {selectedInvoice.booking.notes.trim()}
-                      </div>
-                    )}
-                    {selectedInvoice.isRescheduleTransfer && (
-                      <div className="text-amber-700 dark:text-amber-300">
-                        Sesi hasil reschedule dari jadwal sebelumnya (nominal Rp 0).
-                      </div>
-                    )}
-
-                    <div className="pt-1">
                       {selectedInvoice.isPaid ? (
                         <button
                           type="button"
@@ -678,7 +808,7 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
                               ''
                             )
                           }
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-white/90 dark:bg-slate-950/60 border border-slate-900/12 dark:border-white/14 text-slate-600 dark:text-slate-300 hover:border-amber-500 hover:text-amber-700 dark:hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/90 dark:bg-slate-950/60 border border-slate-900/12 dark:border-white/14 text-slate-600 dark:text-slate-300 hover:border-amber-500 cursor-pointer"
                         >
                           Tandai Belum Lunas
                         </button>
@@ -691,45 +821,213 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
                               getLocalIsoDate()
                             )
                           }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
                         >
-                          <IoCheckmarkCircleOutline className="w-4 h-4" />
+                          <IoCheckmarkCircleOutline className="w-3.5 h-3.5" />
                           <span>Tandai Lunas Hari Ini</span>
                         </button>
                       )}
                     </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10.5px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                          No. Telepon Pemesan
+                        </label>
+                        <input
+                          type="text"
+                          value={resolvedSelectedPhone}
+                          onChange={(e) =>
+                            onUpdateBookingInvoice(selectedInvoice.booking.id, {
+                              customerPhone: e.target.value,
+                            })
+                          }
+                          placeholder="+62 821-xxxx-xxxx"
+                          className={`${inputClass} font-mono-tabular`}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10.5px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                          Biaya Sewa Lapangan (Rp)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1000}
+                          value={selectedInvoice.courtTotal}
+                          onChange={(e) => {
+                            const val = Math.max(
+                              0,
+                              Math.round(Number(e.target.value) || 0)
+                            );
+                            onUpdateBookingInvoice(selectedInvoice.booking.id, {
+                              amount: val,
+                            });
+                          }}
+                          className={`${inputClass} font-mono-tabular`}
+                        />
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="w-full sm:w-64 space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                      <span>Subtotal ({selectedInvoice.totalHours} jam)</span>
-                      <span className="font-mono-tabular font-medium">
-                        {formatRupiah(selectedInvoice.subtotal)}
+                  {/* Extra Items (Minuman, Shuttlecock, dll.) */}
+                  <div className="pt-3 border-t border-slate-900/10 dark:border-white/10 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                        Item Tambahan (Minuman, Shuttlecock, dll.)
+                      </span>
+                      <span className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                        Subtotal Tambahan:{' '}
+                        <strong className="text-slate-800 dark:text-slate-100">
+                          {formatRupiah(selectedInvoice.extraTotal)}
+                        </strong>
                       </span>
                     </div>
-                    {selectedInvoice.discountAmount > 0 && (
-                      <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400">
-                        <span>
-                          Diskon
-                          {selectedInvoice.discountLabel
-                            ? ` (${selectedInvoice.discountLabel})`
-                            : ''}
-                        </span>
-                        <span className="font-mono-tabular font-medium">
-                          -{formatRupiah(selectedInvoice.discountAmount)}
-                        </span>
+
+                    {/* Quick Category Presets */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {QUICK_EXTRA_CATEGORIES.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setNewItemCategory(cat)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                            newItemCategory.toLowerCase() === cat.toLowerCase()
+                              ? 'bg-[var(--spil-accent)] border-[var(--spil-accent)] text-[var(--spil-accent-fg)]'
+                              : 'bg-white/80 dark:bg-slate-950/50 border-slate-900/10 dark:border-white/12 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+
+                    <form
+                      onSubmit={handleAddExtraItem}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={newItemCategory}
+                        onChange={(e) => setNewItemCategory(e.target.value)}
+                        placeholder="Kategori"
+                        className={`${inputClass} sm:col-span-3`}
+                      />
+                      <input
+                        type="text"
+                        value={newItemName}
+                        onChange={(e) => setNewItemName(e.target.value)}
+                        placeholder="Nama item (mis. Teh Pucuk 350ml 1)"
+                        className={`${inputClass} sm:col-span-5`}
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        step={500}
+                        value={newItemAmount}
+                        onChange={(e) => setNewItemAmount(e.target.value)}
+                        placeholder="Nominal (Rp)"
+                        className={`${inputClass} sm:col-span-2 font-mono-tabular`}
+                      />
+                      <button
+                        type="submit"
+                        disabled={!newItemName.trim()}
+                        className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] hover:opacity-95 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                      >
+                        <IoAddOutline className="w-4 h-4" />
+                        <span>Tambah</span>
+                      </button>
+                    </form>
+
+                    {selectedInvoice.extraItems.length > 0 && (
+                      <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                        {selectedInvoice.extraItems.map((item) => (
+                          <div
+                            key={item.id}
+                            className="grid grid-cols-12 gap-1.5 items-center rounded-xl bg-white/75 dark:bg-slate-950/55 border border-slate-900/10 dark:border-white/10 px-2.5 py-1.5"
+                          >
+                            <input
+                              type="text"
+                              value={item.category}
+                              onChange={(e) =>
+                                handleUpdateExtraItem(item.id, {
+                                  category: e.target.value,
+                                })
+                              }
+                              aria-label="Kategori item"
+                              className="col-span-3 px-2 py-1 rounded-lg text-[11px] bg-white dark:bg-slate-900 border border-slate-900/10 dark:border-white/12 text-slate-800 dark:text-slate-100"
+                            />
+                            <input
+                              type="text"
+                              value={item.name}
+                              onChange={(e) =>
+                                handleUpdateExtraItem(item.id, {
+                                  name: e.target.value,
+                                })
+                              }
+                              aria-label="Nama item"
+                              className="col-span-5 px-2 py-1 rounded-lg text-[11px] bg-white dark:bg-slate-900 border border-slate-900/10 dark:border-white/12 text-slate-900 dark:text-slate-100"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              step={500}
+                              value={item.amount}
+                              onChange={(e) =>
+                                handleUpdateExtraItem(item.id, {
+                                  amount: Math.max(
+                                    0,
+                                    Math.round(Number(e.target.value) || 0)
+                                  ),
+                                })
+                              }
+                              aria-label="Nominal item"
+                              className="col-span-3 px-2 py-1 rounded-lg text-[11px] font-mono-tabular text-right bg-white dark:bg-slate-900 border border-slate-900/10 dark:border-white/12 text-slate-900 dark:text-slate-100"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveExtraItem(item.id)}
+                              title="Hapus item"
+                              className="col-span-1 inline-flex items-center justify-center p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                            >
+                              <IoTrashOutline className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
                       </div>
                     )}
-                    <div className="pt-2 border-t border-slate-900/10 dark:border-white/10 flex items-center justify-between">
-                      <span className="font-bold text-slate-900 dark:text-white">
-                        Total Tagihan
-                      </span>
-                      <span className="text-base font-bold font-mono-tabular text-[var(--spil-accent-text)]">
-                        {formatRupiah(selectedInvoice.totalAmount)}
-                      </span>
+
+                    <div>
+                      <label className="block text-[10.5px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                        Catatan Pembelian Tambahan (Opsional, cetak miring di bawah Total Pembayaran)
+                      </label>
+                      <input
+                        type="text"
+                        value={selectedInvoice.booking.invoiceExtraNote ?? ''}
+                        onChange={(e) =>
+                          onUpdateBookingInvoice(selectedInvoice.booking.id, {
+                            invoiceExtraNote: e.target.value,
+                          })
+                        }
+                        placeholder="Contoh: Pembelian Minuman dan Shuttlecock Lunas pada Jumat, 13 November 2026"
+                        className={inputClass}
+                      />
                     </div>
                   </div>
                 </div>
+              )}
+
+              {/* Live Champions-Style Formal Invoice Preview */}
+              <div className="p-4 sm:p-5 bg-slate-100/70 dark:bg-slate-950/35">
+                <InvoiceSheetPreview
+                  invoice={selectedInvoice}
+                  hallName={resolvedHallName}
+                  logoDataUrl={reportTemplate.invoiceLogoDataUrl}
+                  venueAddress={reportTemplate.venueAddress}
+                  customerPhone={resolvedSelectedPhone}
+                  footerText={reportTemplate.invoiceFooterText}
+                />
               </div>
             </div>
           )}
