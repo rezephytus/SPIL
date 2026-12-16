@@ -14,6 +14,16 @@ export function formatRupiah(amount: number): string {
   return amount < 0 ? `-Rp ${formatted}` : `Rp ${formatted}`;
 }
 
+export function normalizePhoneNumber(phone: string): string {
+  const digits = phone.replace(/[^\d+]/g, '');
+  if (!digits) return '';
+  const stripped = digits.startsWith('+') ? digits.slice(1) : digits;
+  if (stripped.startsWith('62') && stripped.length >= 9) {
+    return `0${stripped.slice(2)}`;
+  }
+  return stripped;
+}
+
 export function formatBookingDiscount(
   discountType?: DiscountType,
   discountValue?: number,

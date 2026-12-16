@@ -1,6 +1,8 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   IoCameraOutline,
+  IoEyeOffOutline,
+  IoEyeOutline,
   IoKeyOutline,
   IoLockClosedOutline,
   IoPersonOutline,
@@ -40,6 +42,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onChange,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
   const activeStaffCount = staffMembers.filter((s) => s.status === 'active').length;
 
   const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -268,19 +271,58 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </section>
 
-        {/* Keamanan Sesi & PIN */}
+        {/* Keamanan Akun, Password & PIN */}
         <section className="glass-surface rounded-2xl p-6 space-y-5 flex flex-col justify-between">
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Keamanan Sesi &amp; PIN Masuk
+                  Keamanan Akun, Password &amp; PIN
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                  Atur PIN opsional untuk mengunci akses saat keluar (Logout)
+                  Atur password login (Nomor HP / Email) dan PIN opsional saat keluar
                 </p>
               </div>
               <IoShieldCheckmarkOutline className="w-5 h-5 text-[var(--spil-accent-text)] shrink-0" />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Password Akun Login
+              </label>
+              <div className="relative">
+                <IoLockClosedOutline className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 dark:text-slate-400" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={profile.password ?? ''}
+                  onChange={(e) =>
+                    onChange({
+                      ...profile,
+                      password: e.target.value,
+                    })
+                  }
+                  placeholder="Minimal 4 karakter"
+                  autoComplete="new-password"
+                  className={`${inputClass} pl-10 pr-10`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={
+                    showPassword ? 'Sembunyikan password' : 'Lihat password'
+                  }
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  {showPassword ? (
+                    <IoEyeOffOutline className="w-4 h-4" />
+                  ) : (
+                    <IoEyeOutline className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                Dipakai saat login menggunakan Nomor HP atau Email pengelola.
+              </p>
             </div>
 
             <div>
@@ -306,8 +348,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2">
                 {profile.pinCode
-                  ? `PIN aktif (${profile.pinCode.length} digit) · Akan diminta saat login kembali setelah Logout.`
-                  : 'Saat ini tidak menggunakan PIN · Dapat langsung masuk kembali setelah Logout.'}
+                  ? `PIN aktif (${profile.pinCode.length} digit) · Akan diminta saat memilih profil setelah Logout.`
+                  : 'Saat ini tidak menggunakan PIN tambahan · Tetap terlindungi oleh Password Akun.'}
               </p>
             </div>
           </div>

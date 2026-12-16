@@ -5,7 +5,11 @@ import {
   IoCheckmarkOutline,
   IoCloseOutline,
   IoCreateOutline,
+  IoEyeOffOutline,
+  IoEyeOutline,
+  IoKeyOutline,
   IoLockClosedOutline,
+  IoMailOutline,
   IoPeopleOutline,
   IoPowerOutline,
   IoRefreshOutline,
@@ -28,7 +32,7 @@ import {
   StaffShift,
   StaffStatus,
 } from '../types/spil';
-import { getLocalIsoDate } from '../utils/format';
+import { getLocalIsoDate, normalizePhoneNumber } from '../utils/format';
 import { GlassDropdown } from './GlassDropdown';
 
 type StaffSectionTab = 'staff' | 'access';
@@ -44,6 +48,8 @@ interface StaffManagementViewProps {
   entries: SpilEntry[];
   rolePermissions: RolePermissionsMap;
   currentOperatorRole: StaffRole;
+  ownerEmail?: string;
+  ownerPhone?: string;
   onChange: (next: StaffMember[]) => void;
   onChangeRolePermissions: (next: RolePermissionsMap) => void;
 }
@@ -53,6 +59,8 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
   entries,
   rolePermissions,
   currentOperatorRole,
+  ownerEmail = '',
+  ownerPhone = '',
   onChange,
   onChangeRolePermissions,
 }) => {
@@ -71,6 +79,9 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
     'Pagi (08:00 - 15:00)'
   );
   const [phoneInput, setPhoneInput] = useState('');
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [statusInput, setStatusInput] = useState<StaffStatus>('active');
   const [formError, setFormError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -107,7 +118,8 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
       return (
         member.name.toLowerCase().includes(q) ||
         member.role.toLowerCase().includes(q) ||
-        member.phone.toLowerCase().includes(q)
+        member.phone.toLowerCase().includes(q) ||
+        (member.email ?? '').toLowerCase().includes(q)
       );
     });
   }, [staffMembers, roleFilter, searchQuery]);
@@ -119,6 +131,9 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
     setRoleInput('Staff');
     setShiftInput('Pagi (08:00 - 15:00)');
     setPhoneInput('');
+    setEmailInput('');
+    setPasswordInput('');
+    setShowPassword(false);
     setStatusInput('active');
     setFormError('');
     setShowForm(true);
@@ -130,6 +145,9 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
     setRoleInput(member.role);
     setShiftInput(member.shift);
     setPhoneInput(member.phone);
+    setEmailInput(member.email ?? '');
+    setPasswordInput(member.password ?? '');
+    setShowPassword(false);
     setStatusInput(member.status);
     setFormError('');
     setShowForm(true);
@@ -138,9 +156,69 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
   const handleSaveStaff = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = nameInput.trim();
+    const trimmedPhone = phoneInput.trim();
+    const normalizedPhone = normalizePhoneNumber(trimmedPhone);
+    const trimmedEmail = emailInput.trim().toLowerCase();
+    const rawPassword = passwordInput;
+
     if (!trimmedName) {
       setFormError('Nama staf wajib diisi.');
       return;
+    }
+
+    const isAddingNew = !editingId;
+    const hasEmailOrPassword =
+      trimmedEmail.length > 0 || rawPassword.length > 0;
+
+    if (isAddingNew && !normalizedPhone) {
+      setFormError('No. HP / WhatsApp wajib diisi untuk login akun staf.');
+      return;
+    }
+
+    if (normalizedPhone) {
+      if (normalizedPhone.length < 8) {
+        setFormError('Nomor HP minimal 8 digit angka.');
+        return;
+      }
+      const normalizedOwnerPhone = normalizePhoneNumber(ownerPhone);
+      const duplicatePhone =
+        (normalizedOwnerPhone && normalizedPhone === normalizedOwnerPhone) ||
+        staffMembers.some(
+          (m) =>
+            m.id !== editingId &&
+            normalizePhoneNumber(m.phone) === normalizedPhone
+        );
+      if (duplicatePhone) {
+        setFormError('Nomor HP ini sudah terdaftar pada akun lain.');
+        return;
+      }
+    }
+
+    if (isAddingNew || hasEmailOrPassword) {
+      if (!trimmedEmail) {
+        setFormError('Email akun login staf wajib diisi.');
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        setFormError('Format email tidak valid.');
+        return;
+      }
+      const normalizedOwnerEmail = ownerEmail.trim().toLowerCase();
+      const duplicateEmail =
+        (normalizedOwnerEmail && trimmedEmail === normalizedOwnerEmail) ||
+        staffMembers.some(
+          (m) =>
+            m.id !== editingId &&
+            (m.email ?? '').trim().toLowerCase() === trimmedEmail
+        );
+      if (duplicateEmail) {
+        setFormError('Email ini sudah digunakan oleh akun lain.');
+        return;
+      }
+      if (rawPassword.length < 4) {
+        setFormError('Password akun login minimal 4 karakter.');
+        return;
+      }
     }
 
     if (editingId) {
@@ -153,6 +231,8 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
                 role: roleInput,
                 shift: shiftInput,
                 phone: phoneInput.trim(),
+                email: trimmedEmail,
+                password: rawPassword,
                 status: statusInput,
               }
             : m
@@ -165,6 +245,8 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
         role: roleInput,
         shift: shiftInput,
         phone: phoneInput.trim(),
+        email: trimmedEmail,
+        password: rawPassword,
         status: statusInput,
         joinedDate: getLocalIsoDate(0),
       };
@@ -433,15 +515,89 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
 
                     <div>
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        No. HP / WhatsApp
+                        No. HP / WhatsApp {!editingId && <span className="text-rose-500">*</span>}
                       </label>
                       <input
                         type="tel"
                         value={phoneInput}
-                        onChange={(e) => setPhoneInput(e.target.value)}
+                        onChange={(e) => {
+                          setPhoneInput(e.target.value);
+                          if (formError) setFormError('');
+                        }}
                         placeholder="0812-xxxx-xxxx"
                         className={`${inputClass} font-mono-tabular`}
                       />
+                    </div>
+                  </div>
+
+                  {/* Akun Login Staf: Email & Password */}
+                  <div className="pt-3 border-t border-slate-900/10 dark:border-white/10 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        <IoKeyOutline className="w-3.5 h-3.5 text-[var(--spil-accent-text)]" />
+                        <span>Akun Login Aplikasi</span>
+                      </div>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Masuk menggunakan No. HP terdaftar atau Email &amp; Password
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          Email Login {!editingId && <span className="text-rose-500">*</span>}
+                        </label>
+                        <div className="relative">
+                          <IoMailOutline className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                          <input
+                            type="email"
+                            value={emailInput}
+                            onChange={(e) => {
+                              setEmailInput(e.target.value);
+                              if (formError) setFormError('');
+                            }}
+                            placeholder="staf@venue.id"
+                            autoComplete="off"
+                            className={`${inputClass} pl-10`}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          Password Login {!editingId && <span className="text-rose-500">*</span>}
+                        </label>
+                        <div className="relative">
+                          <IoLockClosedOutline className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                          <input
+                            type={showPassword ? 'text' : 'password'}
+                            value={passwordInput}
+                            onChange={(e) => {
+                              setPasswordInput(e.target.value);
+                              if (formError) setFormError('');
+                            }}
+                            placeholder="Minimal 4 karakter"
+                            autoComplete="new-password"
+                            className={`${inputClass} pl-10 pr-10`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((prev) => !prev)}
+                            aria-label={
+                              showPassword
+                                ? 'Sembunyikan password'
+                                : 'Lihat password'
+                            }
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+                          >
+                            {showPassword ? (
+                              <IoEyeOffOutline className="w-4 h-4" />
+                            ) : (
+                              <IoEyeOutline className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   </div>
 
@@ -504,7 +660,7 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari nama staf, jabatan, atau nomor HP..."
+                  placeholder="Cari nama staf, jabatan, email, atau nomor HP..."
                   className={`${inputClass} pl-10`}
                 />
               </div>
@@ -585,6 +741,12 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
                               {member.phone || 'Belum ada no. HP'}
                               {canInputData ? ` · ${handledCount} transaksi` : ''}
                             </div>
+                            {member.email && (
+                              <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 truncate flex items-center gap-1">
+                                <IoMailOutline className="w-3 h-3 text-[var(--spil-accent-text)] shrink-0" />
+                                <span className="truncate">{member.email}</span>
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -704,8 +866,16 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
                             <td className="py-3 px-3 font-mono-tabular text-slate-500 dark:text-slate-400 whitespace-nowrap">
                               {member.shift}
                             </td>
-                            <td className="py-3 px-3 font-mono-tabular text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                              {member.phone || '-'}
+                            <td className="py-3 px-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              <div className="font-mono-tabular">
+                                {member.phone || '-'}
+                              </div>
+                              {member.email && (
+                                <div className="text-[10.5px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
+                                  <IoMailOutline className="w-3 h-3 text-[var(--spil-accent-text)] shrink-0" />
+                                  <span>{member.email}</span>
+                                </div>
+                              )}
                             </td>
                             <td className="py-3 px-3 text-right font-mono-tabular text-slate-800 dark:text-slate-200 whitespace-nowrap">
                               {canInputData ? handledCount : ''}

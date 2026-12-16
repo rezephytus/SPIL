@@ -2370,20 +2370,39 @@ export function loadUserProfile(): UserProfile {
     const raw = localStorage.getItem(USER_PROFILE_KEY);
     if (!raw) return DEFAULT_USER_PROFILE;
     const parsed = JSON.parse(raw) as Partial<UserProfile>;
+
+    const rawEmail =
+      typeof parsed.email === 'string' ? parsed.email.trim() : '';
+    const rawPhone =
+      typeof parsed.phone === 'string' ? parsed.phone.trim() : '';
+    const hasLegacyDefaultPlaceholder =
+      (!rawEmail || rawEmail === 'admin@spilarena.id') &&
+      (!rawPhone || rawPhone === '0812-3456-7890') &&
+      typeof parsed.password !== 'string';
+
+    const email = hasLegacyDefaultPlaceholder
+      ? DEFAULT_USER_PROFILE.email
+      : rawEmail || DEFAULT_USER_PROFILE.email;
+    const phone = hasLegacyDefaultPlaceholder
+      ? DEFAULT_USER_PROFILE.phone
+      : rawPhone || DEFAULT_USER_PROFILE.phone;
+    const password = hasLegacyDefaultPlaceholder
+      ? DEFAULT_USER_PROFILE.password ?? ''
+      : typeof parsed.password === 'string'
+        ? parsed.password
+        : email.toLowerCase() === DEFAULT_USER_PROFILE.email.toLowerCase()
+          ? DEFAULT_USER_PROFILE.password ?? ''
+          : '';
+
     return {
       fullName:
         typeof parsed.fullName === 'string' && parsed.fullName.trim()
           ? parsed.fullName.trim()
           : DEFAULT_USER_PROFILE.fullName,
-      email:
-        typeof parsed.email === 'string' && parsed.email.trim()
-          ? parsed.email.trim()
-          : DEFAULT_USER_PROFILE.email,
-      phone:
-        typeof parsed.phone === 'string'
-          ? parsed.phone.trim()
-          : DEFAULT_USER_PROFILE.phone,
+      email,
+      phone,
       roleTitle: 'Owner',
+      password,
       pinCode:
         typeof parsed.pinCode === 'string'
           ? parsed.pinCode.replace(/[^\d]/g, '').slice(0, 6)
@@ -2502,6 +2521,8 @@ export function loadStaffMembers(): StaffMember[] {
           ? item.shift
           : 'Pagi (08:00 - 15:00)',
         phone: typeof item.phone === 'string' ? item.phone.trim() : '',
+        email: typeof item.email === 'string' ? item.email.trim() : '',
+        password: typeof item.password === 'string' ? item.password : '',
         status: item.status === 'inactive' ? 'inactive' : 'active',
         joinedDate:
           typeof item.joinedDate === 'string' && item.joinedDate

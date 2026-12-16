@@ -480,6 +480,8 @@ export const MoreView: React.FC<MoreViewProps> = ({
               entries={entries}
               rolePermissions={rolePermissions}
               currentOperatorRole={currentOperatorRole}
+              ownerEmail={userProfile.email}
+              ownerPhone={userProfile.phone}
               onChange={onChangeStaffMembers}
               onChangeRolePermissions={onChangeRolePermissions}
             />

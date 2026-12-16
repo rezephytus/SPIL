@@ -236,15 +236,17 @@ export interface UserProfile {
   email: string;
   phone: string;
   roleTitle: string;
+  password?: string;
   pinCode: string;
   avatarDataUrl?: string;
 }
 
 export const DEFAULT_USER_PROFILE: UserProfile = {
   fullName: 'Pengelola Venue',
-  email: 'admin@spilarena.id',
-  phone: '0812-3456-7890',
+  email: 'rezafabianov1102@gmail.com',
+  phone: '089676110421',
   roleTitle: 'Owner',
+  password: 'Anjing11;',
   pinCode: '',
   avatarDataUrl: '',
 };
@@ -272,6 +274,8 @@ export interface StaffMember {
   role: StaffRole;
   shift: StaffShift;
   phone: string;
+  email?: string;
+  password?: string;
   status: StaffStatus;
   joinedDate: string;
 }
