@@ -1488,7 +1488,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                               {editingBooking.clubName.trim()}
                             </div>
                             <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                              PIC: {editingBooking.bookerName}
+                              {editingBooking.bookerName}
                             </div>
                           </div>
                         ) : (

@@ -282,7 +282,7 @@ export const ScheduleTimetable: React.FC<ScheduleTimetableProps> = ({
               const clubText = booking.clubName.trim();
               const hasClub = clubText.length > 0 && clubText !== '-';
               const primaryLabel = hasClub ? clubText : booking.bookerName;
-              const secondaryLabel = hasClub ? `PIC: ${booking.bookerName}` : '';
+              const secondaryLabel = hasClub ? booking.bookerName : '';
               const cardTheme = getBookingCardTheme(booking);
               const isNoCharge =
                 booking.scheduleType === 'internal' ||

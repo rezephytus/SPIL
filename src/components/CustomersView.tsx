@@ -497,7 +497,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
                         <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
                           {hasClub
-                            ? `PIC: ${cust.bookerName}`
+                            ? cust.bookerName
                             : 'Pelanggan Individu'}
                           {contact?.phone ? ` · ${contact.phone}` : ''}
                         </div>
@@ -553,7 +553,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                           </div>
                           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                             {selectedHasClub
-                              ? `PIC: ${selectedCustomer.bookerName}`
+                              ? selectedCustomer.bookerName
                               : 'Pelanggan Individu'}{' '}
                             ·{' '}
                             {activeTab === 'membership'

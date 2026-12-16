@@ -574,7 +574,7 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
                             </div>
                             {hasClub && (
                               <div className="text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
-                                PIC: {inv.booking.bookerName}
+                                {inv.booking.bookerName}
                               </div>
                             )}
                           </div>

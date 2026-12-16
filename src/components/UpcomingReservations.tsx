@@ -159,7 +159,7 @@ export const UpcomingReservations: React.FC<UpcomingReservationsProps> = ({
       const trimmedClub = booking.clubName?.trim() ?? '';
       const hasClub = trimmedClub.length > 0 && trimmedClub !== '-';
       const primaryName = hasClub ? trimmedClub : booking.bookerName;
-      const picName = hasClub ? `PIC: ${booking.bookerName}` : '';
+      const picName = hasClub ? booking.bookerName : '';
 
       if (booking.scheduleType === 'membership') {
         for (let offset = 0; offset <= 6; offset++) {
