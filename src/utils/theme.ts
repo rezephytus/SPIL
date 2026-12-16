@@ -170,6 +170,7 @@ export function applyThemeVariables(
   isDark: boolean
 ): void {
   const root = document.documentElement;
+  root.style.colorScheme = isDark ? 'dark' : 'light';
   const { r, g, b } = hexToRgb(settings.accentColor);
   const lum = getRelativeLuminance(r, g, b);
 

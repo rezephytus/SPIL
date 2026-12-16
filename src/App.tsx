@@ -369,6 +369,7 @@ export default function App() {
       setEditingBooking(null);
       setEditSlotContext(null);
       modalPushedRef.current = false;
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
       pushNavHistory(nextTab, targetSubTab, false);
     },
     [activeTab, modalOpen, moreSubTab, pushNavHistory]
@@ -378,6 +379,7 @@ export default function App() {
     (nextSubTab: MoreSubTab | null) => {
       if (nextSubTab === moreSubTab && activeTab === 'more') return;
       setMoreSubTab(nextSubTab);
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
       pushNavHistory('more', nextSubTab, false);
     },
     [activeTab, moreSubTab, pushNavHistory]
@@ -785,6 +787,13 @@ export default function App() {
   const isHomeTab = activeTab === 'home';
   const isScheduleTab = activeTab === 'schedule';
   const isMoreMenuLocked = activeTab === 'more' && moreSubTab === null;
+
+  useEffect(() => {
+    if (isScheduleTab || isMoreMenuLocked) {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    }
+  }, [isScheduleTab, isMoreMenuLocked]);
+
   const navGridColsClass =
     visibleNavItems.length === 1
       ? 'grid-cols-1'
@@ -808,17 +817,17 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`relative flex flex-col bg-white dark:bg-[#0d182e] text-slate-900 dark:text-slate-100 transition-colors duration-200 ${
+        className={`flex flex-col bg-white dark:bg-[#0d182e] text-slate-900 dark:text-slate-100 transition-colors duration-200 ${
           isScheduleTab || isMoreMenuLocked
-            ? 'h-[100dvh] overflow-hidden'
-            : 'min-h-screen'
+            ? 'fixed inset-0 overflow-hidden'
+            : 'relative min-h-dvh'
         }`}
       >
         <div
           className={`relative z-10 flex flex-col ${
             isScheduleTab || isMoreMenuLocked
               ? 'h-full min-h-0'
-              : 'min-h-screen'
+              : 'min-h-dvh'
           }`}
         >
           {/* Fixed Top Header: SPIL Brand across all tabs & submenus */}
@@ -859,12 +868,12 @@ export default function App() {
           <main
             className={`flex-1 max-w-[1320px] w-full mx-auto ${
               isHomeTab
-                ? 'px-4 sm:px-8 pt-14 pb-[68px]'
+                ? 'px-4 sm:px-8 pt-14 pb-[calc(76px+env(safe-area-inset-bottom,0px))]'
                 : isScheduleTab
-                  ? 'min-h-0 flex flex-col px-4 sm:px-8 pt-[72px] sm:pt-[80px] pb-[68px]'
+                  ? 'min-h-0 flex flex-col px-4 sm:px-8 pt-[72px] sm:pt-[80px] pb-[calc(76px+env(safe-area-inset-bottom,0px))]'
                   : isMoreMenuLocked
-                    ? 'min-h-0 flex flex-col px-4 sm:px-8 pt-[72px] sm:pt-[80px] pb-[68px]'
-                    : 'px-4 sm:px-8 pt-[116px] sm:pt-[128px] pb-[68px]'
+                    ? 'min-h-0 flex flex-col px-4 sm:px-8 pt-[72px] sm:pt-[80px] pb-[calc(76px+env(safe-area-inset-bottom,0px))]'
+                    : 'px-4 sm:px-8 pt-[116px] sm:pt-[128px] pb-[calc(76px+env(safe-area-inset-bottom,0px))]'
             }`}
           >
             <AnimatePresence mode="wait">
@@ -974,7 +983,7 @@ export default function App() {
               whileHover={{ scale: 1.06, y: -2 }}
               whileTap={{ scale: 0.94 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="fixed bottom-[5.25rem] right-4 lg:bottom-3.5 lg:right-6 z-30 w-12 h-12 rounded-2xl inline-flex items-center justify-center bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] shadow-lg cursor-pointer"
+              className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-4 lg:bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))] lg:right-6 z-30 w-12 h-12 rounded-2xl inline-flex items-center justify-center bg-[var(--spil-accent)] text-[var(--spil-accent-fg)] shadow-lg cursor-pointer"
             >
               <IoAddOutline className="w-6 h-6 stroke-[2.5]" />
             </motion.button>
@@ -984,7 +993,7 @@ export default function App() {
         {/* Fixed Bottom Navbar with smooth sliding active indicator */}
         <nav
           aria-label="Navigasi utama"
-          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-md glass-bottom-nav rounded-2xl p-1.5 shadow-lg"
+          className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-md glass-bottom-nav rounded-2xl p-1.5 shadow-lg"
         >
           <div className={`grid ${navGridColsClass} gap-1`}>
             {visibleNavItems.map((item) => {
